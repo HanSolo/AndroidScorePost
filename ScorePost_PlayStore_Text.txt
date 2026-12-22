@@ -1,0 +1,18 @@
+SHORT DESCRIPTION
+Halftime, final score, game day and player posts for your team in seconds.
+
+FULL DESCRIPTION
+ScorePost turns your photos into match day images for Instagram. Built for team photographers and clubs.
+
+- Four kinds of post: Halftime, Final, Game Day and Player of the Match
+- Your own team logos, sponsors, overlays and fonts, organised by league
+- All Instagram formats, with a safe zone guide
+- Photo look: black and white, color tint and colored overlay
+- Browse folders with star ratings, including camera RAW files (tested with Nikon Z9)
+- Drag logos and texts where you want them
+- Exchange your setup with ScorePost on iPhone, iPad and Mac
+
+ScorePost never posts anything itself. You save the image and share it the way you like.
+
+WHAT'S NEW
+First Android release: all four post types, photo look, safe zone, photo browser with star filter and a short intro.

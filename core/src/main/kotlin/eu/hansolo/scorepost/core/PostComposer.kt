@@ -1,0 +1,346 @@
+package eu.hansolo.scorepost.core
+
+import kotlin.math.max
+import kotlin.math.min
+
+/** Measures a line of text without outline. [font] is a PostScript name, empty = system style. */
+fun interface TextMeasurer {
+    fun width(text: String, font: String, size: Double): Double
+}
+
+/** Everything drawn on top of the photo, bottom to top. File names are those of the library. */
+sealed interface DrawItem {
+    /** The built-in overlay: a gradient from (x0, y0), strong, to (x1, y1), transparent, plus soft plates. */
+    data class Gradient(val color: String, val alpha: Double, val x0: Double, val y0: Double, val x1: Double, val y1: Double,
+                        val plates: List<Box>, val plateRadius: Double, val endAlpha: Double = 0.0) : DrawItem
+    /** An imported overlay, stretched to the canvas. */
+    data class Overlay(val file: String) : DrawItem
+    data class Fill(val box: Box, val color: String) : DrawItem
+    /** An image fitted into the box, aspect ratio kept. */
+    data class Picture(val box: Box, val file: String) : DrawItem
+    /** One line, centered in the box. [outline] is the radius around the glyphs, [hollow] = outline only. */
+    data class Label(val box: Box, val text: String, val font: String, val size: Double, val color: String,
+                     val outlineColor: String?, val outline: Double, val hollow: Boolean,
+                     /** Extra space after each letter, in pixels. */
+                     val tracking: Double = 0.0, val shadow: Boolean = false, val alpha: Double = 1.0) : DrawItem
+    /** The shape behind a Game Day text: a parallelogram ([slant] pixels) or a pill. */
+    data class Plate(val box: Box, val color: String, val alpha: Double, val slant: Double, val pill: Boolean,
+                     val border: String?, val borderWidth: Double, val shadow: Double) : DrawItem
+    /** A built-in symbol ([name], see IconArt) or an own image ([file]), tinted unless [original]. */
+    data class Icon(val box: Box, val name: String, val color: String, val file: String?, val original: Boolean) : DrawItem
+}
+
+data class SponsorImage(val file: String, val aspect: Double)
+
+class Post(val format: CanvasFormat, val items: List<DrawItem>, val slots: List<Slot>,
+           val photoMono: Boolean, val tintColor: String?, val tintAmount: Double,
+           val movables: List<Movable> = emptyList())
+
+data class PostRequest(
+    val library   : Library,
+    val league    : LeagueEntry,
+    val kind      : PostKind,
+    val homeScore : Int,
+    val awayScore : Int,
+    /** Used only without an imported overlay, which has its own format. */
+    val format    : CanvasFormat,
+    /** Width / height of a stored image, needed for sponsor logos. */
+    val aspect    : (String) -> Double?
+)
+
+/** Port of EditorProject.variant and CanvasView for halftime, final and player; Game Day is in GameDayComposer. */
+object PostComposer {
+    private const val OUTLINE      = 0.035
+    private const val BOX_FONT     = 0.60
+    private const val BOX_WIDTH    = 0.72
+    private const val BOX_PADDING  = 0.50
+    private const val BOX_HEIGHT   = 1.35
+
+    /** Where logos and scores sit without an imported overlay: x, y, width, height as fractions. */
+    fun defaultContentBox(format: CanvasFormat, orientation: Orientation): List<Double> {
+        val box: Box = ScoreLayout.defaultBox(format, orientation, false)
+        return listOf(box.x / format.width, box.y / format.height, box.width / format.width, box.height / format.height)
+    }
+
+    /** The imported overlay of this kind of post, if it is still in the library. */
+    fun overlay(library: Library, league: LeagueEntry, kind: PostKind): OverlayEntry? {
+        val look: Node = Node.ofSetting(league.settings[SettingsRepair.LOOKS]).child(kind.key)
+        val id: String = look.child("mask").child("custom").child("_0").string("id")?.uppercase() ?: return null
+        return library.manifest.overlays.find { it.id == id && it.box.size == 4 }
+    }
+
+    fun compose(request: PostRequest, measurer: TextMeasurer): Post {
+        val library: Library = request.library
+        val league: LeagueEntry = request.league
+        val kind: PostKind = request.kind
+        if (kind == PostKind.GAME_DAY) return GameDayComposer.compose(request, measurer)
+        val look: Node = Node.ofSetting(league.settings[SettingsRepair.LOOKS]).child(kind.key)
+        val text: Node = look.child("text")
+        val offsets: Node = Node.ofSetting(league.settings[SettingsRepair.TEXT_OFFSETS])
+
+        val custom: OverlayEntry? = overlay(library, league, kind)
+        val format: CanvasFormat = custom?.let { CanvasFormat.of(it.format) } ?: request.format
+        val player: PlayerInfo? = if (kind == PostKind.PLAYER) playerInfo(league) else null
+        val orientation: Orientation = Orientation.of(custom?.orientation ?: look.string("orientation"))
+            ?: if (kind == PostKind.PLAYER) Orientation.VERTICAL_LEFT else Orientation.HORIZONTAL
+        val showLogos: Boolean = look.bool("showLogos") ?: true
+        val logoSize: LogoSize = LogoSize.entries.find { it.name.lowercase() == look.string("logoSize") } ?: LogoSize.MEDIUM
+        val logosAbove: Boolean = orientation.isHorizontal && showLogos && look.bool("logosAbove") == true
+        val options = LayoutOptions(
+            separator  = look.bool("separator") ?: (kind == PostKind.FINAL),
+            logos      = if (showLogos) logoSize else null,
+            showTitle  = look.bool("showTitle") ?: (custom == null && orientation.isHorizontal),
+            logosAbove = logosAbove
+        )
+        val customBox: Box? = custom?.box?.let { Box(it[0] * format.width, it[1] * format.height, it[2] * format.width, it[3] * format.height) }
+        var slots: List<Slot> = if (player != null) {
+            PlayerLayout.slots(format, orientation, customBox, player.statCount, look.bool("showTitle") ?: true)
+        } else {
+            ScoreLayout.slots(format, orientation, customBox, options)
+        }
+
+        fun sponsor(idKey: String, scaleKey: String, second: Boolean): Pair<Slot, String>? {
+            val id: String = look.string(idKey)?.uppercase() ?: return null
+            val entry: SponsorEntry = library.manifest.sponsors.find { it.id == id } ?: return null
+            val file: String = library.fileName(entry.file) ?: return null
+            val aspect: Double = request.aspect(file) ?: return null
+            return Pair(ScoreLayout.sponsor(format, orientation, aspect, look.double(scaleKey) ?: 0.22, second), file)
+        }
+        val first: Pair<Slot, String>? = sponsor("sponsorID", "sponsorScale", false)
+        val second: Pair<Slot, String>? = sponsor("sponsor2ID", "sponsor2Scale", true)
+        slots = slots + listOfNotNull(first?.first, second?.first)
+
+        // Where the user moved things (fractions of the canvas), kept on the canvas
+        val movedNames: MutableList<String> = mutableListOf()
+        val bases: List<Box> = slots.map { it.box }
+        slots = slots.map { slot ->
+            var name: String = when (slot.kind) {
+                SlotKind.HOME_LOGO  -> "homeLogo"
+                SlotKind.AWAY_LOGO  -> "awayLogo"
+                SlotKind.HOME_SCORE -> "homeScore"
+                SlotKind.AWAY_SCORE -> "awayScore"
+                SlotKind.TITLE      -> "title"
+                SlotKind.VERSUS, SlotKind.SEPARATOR -> "divider"
+                SlotKind.SPONSOR    -> "sponsor"
+                SlotKind.SPONSOR2   -> "sponsor2"
+                SlotKind.FIRST_NAME -> "firstName"
+                SlotKind.LAST_NAME  -> "lastName"
+                SlotKind.NUMBER     -> "number"
+                in PlayerLayout.values -> "stat${PlayerLayout.values.indexOf(slot.kind) + 1}"
+                in PlayerLayout.labels -> "stat${PlayerLayout.labels.indexOf(slot.kind) + 1}"
+                else                -> error("Not a slot of this post")
+            }
+            if (name in listOf("homeLogo", "awayLogo", "homeScore", "awayScore", "divider")) {
+                name += "|${orientation.key}${if (logosAbove) "A" else ""}"
+            }
+            movedNames.add(name)
+            val offset: Node = offsets.child("${kind.key}|${format.key}|$name")
+            val whole: Boolean = slot.kind in listOf(SlotKind.HOME_LOGO, SlotKind.AWAY_LOGO, SlotKind.SPONSOR, SlotKind.SPONSOR2)
+            val r = Box(slot.box.x / format.width, slot.box.y / format.height, slot.box.width / format.width, slot.box.height / format.height)
+            val dx: Double = offset.double("dx") ?: 0.0
+            val dy: Double = offset.double("dy") ?: 0.0
+            val cx: Double = if (whole) limit(dx, -r.x, 1 - r.right) else limit(dx, 0.05 - r.midX, 0.95 - r.midX)
+            val cy: Double = if (whole) limit(dy, -r.y, 1 - r.bottom) else limit(dy, 0.03 - r.midY, 0.97 - r.midY)
+            slot.copy(box = slot.box.moved(cx * format.width, cy * format.height))
+        }
+
+        // Text sizes
+        val textScale: Double = text.double("textScale") ?: 1.0
+        val scoreScale: Double = text.double("scoreScale") ?: 1.0
+        val hasScoreBox: Boolean = player == null && text.bool("scoreBox") == true
+
+        /* The player post has its own font, size and outline for each part */
+        fun part(slot: SlotKind): Node = text.child("parts").child(partKey(slot))
+        slots = slots.map { slot ->
+            when (slot.kind) {
+                SlotKind.HOME_SCORE, SlotKind.AWAY_SCORE ->
+                    slot.copy(fontScale = slot.fontScale * scoreScale * if (hasScoreBox) BOX_FONT else 1.0)
+                SlotKind.VERSUS -> slot.copy(fontScale = slot.fontScale * (text.double("vsScale") ?: 1.0))
+                SlotKind.TITLE -> {
+                    // The title grows from the edge next to the scores and may get wider than the margins
+                    var r: Box = slot.box
+                    val cx: Double = r.midX / format.width
+                    val height: Double = r.height * textScale
+                    val width: Double = if (textScale > 1) min(r.width * textScale, 2 * min(cx, 1 - cx) * format.width) else r.width
+                    val y: Double = if (orientation != Orientation.HORIZONTAL_TOP) r.y + r.height - height else r.y
+                    slot.copy(box = Box(r.midX - width / 2, y, width, height))
+                }
+                SlotKind.FIRST_NAME, SlotKind.LAST_NAME ->
+                    slot.copy(fontScale = slot.fontScale * (part(slot.kind).double("scale") ?: text.double("nameScale") ?: 1.0))
+                SlotKind.NUMBER -> slot.copy(fontScale = slot.fontScale * (part(slot.kind).double("scale") ?: 1.0))
+                in PlayerLayout.values -> slot.copy(fontScale = slot.fontScale * (part(slot.kind).double("scale") ?: scoreScale))
+                in PlayerLayout.labels ->
+                    slot.copy(fontScale = slot.fontScale * (part(slot.kind).double("scale") ?: text.double("labelScale") ?: 1.0))
+                else -> slot
+            }
+        }
+
+        val fill: String = text.string("fillHex") ?: "#FFFFFF"
+        val stroke: String? = if (text.bool("outline") == false) null else text.string("strokeHex") ?: "#000000"
+        val textFont: String = text.string("fontName") ?: ""
+        val scoreFont: String = text.string("scoreFontName") ?: textFont
+
+        // Both scores share one size: the one at which the wider score fits
+        val scoreSlots: List<Slot> = slots.filter { it.kind == SlotKind.HOME_SCORE || it.kind == SlotKind.AWAY_SCORE }
+        val scores: List<String> = listOf(request.homeScore.toString(), request.awayScore.toString())
+        var scoreSize: Double = Double.MAX_VALUE
+        for (slot in scoreSlots) {
+            for (score in scores) {
+                val perPoint: Double = measurer.width(score, scoreFont, 100.0) / 100 + 2 * OUTLINE
+                val width: Double = slot.box.width * if (hasScoreBox) BOX_WIDTH else 1.0
+                val wanted: Double = slot.box.height * slot.fontScale
+                scoreSize = min(scoreSize, min(wanted, width / perPoint * 0.97))
+            }
+        }
+        val widestScore: Double = scores.maxOf { measurer.width(it, scoreFont, scoreSize) }
+
+        fun shrunk(value: String, font: String, size: Double, width: Double): Double {
+            val measured: Double = measurer.width(value, font, size)
+            return if (measured > width && measured > 0) size * max(0.2, width / measured) else size
+        }
+
+        fun string(slot: SlotKind): String {
+            val info: PlayerInfo = player ?: return ""
+            return when (slot) {
+                SlotKind.FIRST_NAME    -> info.firstName
+                SlotKind.LAST_NAME     -> info.lastName
+                SlotKind.NUMBER        -> info.number
+                in PlayerLayout.values -> info.values[PlayerLayout.values.indexOf(slot)]
+                in PlayerLayout.labels -> info.labels[PlayerLayout.labels.indexOf(slot)]
+                else                   -> ""
+            }
+        }
+
+        fun fontOf(slot: SlotKind): String = part(slot).string("fontName")
+            ?: if (slot == SlotKind.NUMBER || slot in PlayerLayout.values) scoreFont else textFont
+
+        fun isHollow(slot: SlotKind): Boolean =
+            (if (player != null) part(slot).bool("outlined") else null) ?: (text.bool("textOutlined") == true)
+
+        // All values share one size, and so do all labels
+        fun sharedSize(group: List<SlotKind>): Double = slots.filter { it.kind in group && string(it.kind).isNotEmpty() }
+            .minOfOrNull { slot ->
+                val perPoint: Double = measurer.width(string(slot.kind), fontOf(slot.kind), 100.0) / 100 + 2 * OUTLINE
+                min(slot.box.height * slot.fontScale, slot.box.width / perPoint * 0.97)
+            } ?: 0.0
+        val valueSize: Double = sharedSize(PlayerLayout.values)
+        val labelSize: Double = sharedSize(PlayerLayout.labels)
+
+        val items: MutableList<DrawItem> = mutableListOf()
+        if (custom != null) {
+            library.fileName(custom.file)?.let { items.add(DrawItem.Overlay(it)) }
+        } else if (look.child("mask").has("builtIn") || !look.child("mask").has("noOverlay")) {
+            items.add(gradient(format, orientation, look.string("overlayHex") ?: "#000000", look.double("dim") ?: 1.0, slots, hasScoreBox))
+        }
+
+        fun teamLogo(id: String?): String? = league.teams.find { it.id == id }?.let { library.fileName(it.logo) }
+
+        for (slot in slots) {
+            when (slot.kind) {
+                SlotKind.HOME_LOGO -> teamLogo(league.homeTeam)?.let { items.add(DrawItem.Picture(slot.box, it)) }
+                SlotKind.AWAY_LOGO -> teamLogo(league.awayTeam)?.let { items.add(DrawItem.Picture(slot.box, it)) }
+                SlotKind.SPONSOR -> first?.let { items.add(DrawItem.Picture(slot.box, it.second)) }
+                SlotKind.SPONSOR2 -> second?.let { items.add(DrawItem.Picture(slot.box, it.second)) }
+                SlotKind.SEPARATOR -> items.add(DrawItem.Fill(slot.box, fill))
+                SlotKind.HOME_SCORE, SlotKind.AWAY_SCORE -> {
+                    val home: Boolean = slot.kind == SlotKind.HOME_SCORE
+                    val color: String = text.string(if (home) "homeScoreFillHex" else "awayScoreFillHex")
+                        ?: text.string("scoreFillHex") ?: fill
+                    val hollow: Boolean = !hasScoreBox && text.bool(if (home) "homeScoreOutlined" else "awayScoreOutlined") == true
+                    if (hasScoreBox) {
+                        val boxColor: String = text.string(if (home) "homeScoreBoxHex" else "awayScoreBoxHex")
+                            ?: text.string("scoreBoxHex") ?: "#FFE600"
+                        val width: Double = min(widestScore + scoreSize * BOX_PADDING, slot.box.width)
+                        val height: Double = min(scoreSize * BOX_HEIGHT, slot.box.height)
+                        items.add(DrawItem.Fill(Box(slot.box.midX - width / 2, slot.box.midY - height / 2, width, height), boxColor))
+                    }
+                    val outlineColor: String? = if (hasScoreBox) null else stroke
+                    items.add(DrawItem.Label(slot.box, scores[if (home) 0 else 1], scoreFont, scoreSize, color,
+                                             outlineColor, scoreSize * OUTLINE, hollow))
+                }
+                SlotKind.TITLE, SlotKind.VERSUS -> {
+                    val value: String = if (slot.kind == SlotKind.VERSUS) "vs" else look.string("title") ?: kind.defaultTitle
+                    val font: String = if (player != null) fontOf(slot.kind) else textFont
+                    val size: Double = shrunk(value, font, slot.box.height * slot.fontScale, slot.box.width)
+                    items.add(DrawItem.Label(slot.box, value, font, size, fill, if (slot.outlined) stroke else null,
+                                             size * OUTLINE, isHollow(slot.kind)))
+                }
+                SlotKind.FIRST_NAME, SlotKind.LAST_NAME, SlotKind.NUMBER, in PlayerLayout.values, in PlayerLayout.labels -> {
+                    val value: String = string(slot.kind)
+                    if (value.isEmpty()) continue
+                    val font: String = fontOf(slot.kind)
+                    val wanted: Double = when (slot.kind) {
+                        in PlayerLayout.values -> valueSize
+                        in PlayerLayout.labels -> labelSize
+                        else                   -> slot.box.height * slot.fontScale
+                    }
+                    val size: Double = shrunk(value, font, wanted, slot.box.width)
+                    items.add(DrawItem.Label(
+                        slot.box, value, font, size, fill, if (slot.outlined) stroke else null, size * OUTLINE,
+                        isHollow(slot.kind),
+                        alpha = if (slot.kind == SlotKind.NUMBER) text.double("numberOpacity") ?: 0.3 else 1.0
+                    ))
+                }
+                else -> Unit
+            }
+        }
+        // Parts that share a name move together
+        val movables: List<Movable> = slots.indices.groupBy { movedNames[it] }.map { (name, indices) ->
+            val block: Boolean = slots[indices.first()].kind in
+                listOf(SlotKind.HOME_LOGO, SlotKind.AWAY_LOGO, SlotKind.SPONSOR, SlotKind.SPONSOR2)
+            Movable(name, block, union(indices.map { bases[it] }), union(indices.map { slots[it].box }))
+        }.filter { movable -> isVisible(movable.name, league) }
+        return Post(format, items, slots, look.bool("photoMono") == true, look.string("photoTintHex"),
+                    look.double("photoTintAmount") ?: 0.6, movables)
+    }
+
+    /** The key of iOS for the own settings of a part of the player post. */
+    private fun partKey(slot: SlotKind): String = when (slot) {
+        SlotKind.TITLE         -> "title"
+        SlotKind.FIRST_NAME    -> "first"
+        SlotKind.LAST_NAME     -> "last"
+        SlotKind.NUMBER        -> "number"
+        in PlayerLayout.values -> "value"
+        in PlayerLayout.labels -> "label"
+        else                   -> ""
+    }
+
+    private fun union(boxes: List<Box>): Box {
+        val x: Double = boxes.minOf { it.x }
+        val y: Double = boxes.minOf { it.y }
+        return Box(x, y, boxes.maxOf { it.right } - x, boxes.maxOf { it.bottom } - y)
+    }
+
+    /** A logo slot without a chosen logo draws nothing, so there is nothing to grab. */
+    private fun isVisible(name: String, league: LeagueEntry): Boolean {
+        val team: String? = when {
+            name.startsWith("homeLogo") -> league.homeTeam
+            name.startsWith("awayLogo") -> league.awayTeam
+            else                        -> return true
+        }
+        return league.teams.find { it.id == team }?.logo != null
+    }
+
+    private fun limit(value: Double, low: Double, high: Double): Double = min(max(value, low), high)
+
+    private fun gradient(f: CanvasFormat, orientation: Orientation, color: String, dim: Double,
+                         slots: List<Slot>, hasScoreBox: Boolean): DrawItem.Gradient {
+        val w: Double = f.width.toDouble()
+        val h: Double = f.height.toDouble()
+        val line: List<Double> = when (orientation) {
+            Orientation.HORIZONTAL     -> listOf(0.0, h, 0.0, h * 0.45)
+            Orientation.HORIZONTAL_TOP -> listOf(0.0, 0.0, 0.0, h * 0.55)
+            Orientation.VERTICAL_LEFT  -> listOf(0.0, 0.0, w * 0.55, 0.0)
+            Orientation.VERTICAL_RIGHT -> listOf(w, 0.0, w * 0.45, 0.0)
+        }
+        val plates: List<Box> = slots.mapNotNull { slot ->
+            when (slot.kind) {
+                SlotKind.HOME_LOGO, SlotKind.AWAY_LOGO -> slot.box.inset(-w * 0.012, -w * 0.012)
+                SlotKind.HOME_SCORE, SlotKind.AWAY_SCORE ->
+                    if (hasScoreBox) null else slot.box.inset(-w * 0.012, slot.box.height * 0.12)
+                else -> null
+            }
+        }
+        return DrawItem.Gradient(color, 0.85 * dim, line[0], line[1], line[2], line[3], plates, w * 0.03)
+    }
+}

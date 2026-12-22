@@ -1,0 +1,252 @@
+package eu.hansolo.scorepost
+
+import android.graphics.Bitmap
+import android.graphics.BlendMode
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
+import android.graphics.RectF
+import android.graphics.Shader
+import eu.hansolo.scorepost.core.Box
+import eu.hansolo.scorepost.core.DrawItem
+import eu.hansolo.scorepost.core.IconArt
+import eu.hansolo.scorepost.core.PhotoTransform
+import eu.hansolo.scorepost.core.Post
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** A post together with everything needed to draw it. */
+class Scene(val post: Post, val images: Map<String, Bitmap>, val photo: Bitmap?, val backdrop: Bitmap?, val fonts: Fonts)
+
+/** The only drawing code: the preview and the exported image both use it, in canvas pixels. */
+object PostRenderer {
+
+    fun draw(canvas: Canvas, scene: Scene, transform: PhotoTransform) {
+        val post: Post = scene.post
+        val width: Float = post.format.width.toFloat()
+        val height: Float = post.format.height.toFloat()
+        val full = RectF(0f, 0f, width, height)
+        canvas.save()
+        canvas.clipRect(full)
+        drawPhoto(canvas, scene, transform, full)
+        for (item in post.items) {
+            when (item) {
+                is DrawItem.Gradient -> drawGradient(canvas, item, full)
+                is DrawItem.Overlay  -> scene.images[item.file]?.let { canvas.drawBitmap(it, null, full, imagePaint()) }
+                is DrawItem.Fill     -> canvas.drawRect(item.box.toRect(), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = parse(item.color) })
+                is DrawItem.Picture  -> scene.images[item.file]?.let { drawFitted(canvas, it, item.box) }
+                is DrawItem.Label    -> drawLabel(canvas, scene.fonts, item)
+                is DrawItem.Plate    -> drawPlate(canvas, item)
+                is DrawItem.Icon     -> drawIcon(canvas, scene, item)
+            }
+        }
+        canvas.restore()
+    }
+
+    /** The blurred, darkened copy that fills the canvas behind a zoomed out photo. Made once per photo and format. */
+    fun backdrop(photo: Bitmap, width: Int, height: Int, mono: Boolean): Bitmap {
+        val small: Bitmap = Bitmap.createBitmap(width / 8, height / 8, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(small)
+        val scale: Float = max(small.width.toFloat() / photo.width, small.height.toFloat() / photo.height) * 1.2f
+        val w: Float = photo.width * scale
+        val h: Float = photo.height * scale
+        val left: Float = (small.width - w) / 2
+        val top: Float = (small.height - h) / 2
+        canvas.drawBitmap(photo, null, RectF(left, top, left + w, top + h), imagePaint(mono))
+        blur(small, 6)
+        canvas.drawColor(Color.argb((0.35f * 255).roundToInt(), 0, 0, 0))
+        return small
+    }
+
+    private fun drawPhoto(canvas: Canvas, scene: Scene, transform: PhotoTransform, full: RectF) {
+        val photo: Bitmap? = scene.photo
+        if (photo == null) {
+            canvas.drawRect(full, Paint().apply {
+                shader = LinearGradient(0f, 0f, 0f, full.bottom, parse("#1B2A41"), parse("#0C1220"), Shader.TileMode.CLAMP)
+            })
+            return
+        }
+        val frame: Box = transform.frame(photo.width, photo.height, scene.post.format)
+        val covers: Boolean = frame.x <= 0.5 && frame.y <= 0.5 && frame.right >= full.right - 0.5 && frame.bottom >= full.bottom - 0.5
+        if (!covers) scene.backdrop?.let { canvas.drawBitmap(it, null, full, imagePaint()) }
+        canvas.drawBitmap(photo, null, frame.toRect(), imagePaint(scene.post.photoMono))
+        scene.post.tintColor?.let { hex: String ->
+            canvas.drawRect(full, Paint().apply {
+                color = parse(hex, scene.post.tintAmount)
+                blendMode = BlendMode.COLOR
+            })
+        }
+    }
+
+    private fun drawGradient(canvas: Canvas, item: DrawItem.Gradient, full: RectF) {
+        canvas.drawRect(full, Paint().apply {
+            shader = LinearGradient(item.x0.toFloat(), item.y0.toFloat(), item.x1.toFloat(), item.y1.toFloat(),
+                                    parse(item.color, item.alpha), parse(item.color, item.endAlpha), Shader.TileMode.CLAMP)
+        })
+        val plate: Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = parse("#FFFFFF", 0.14) }
+        val radius: Float = item.plateRadius.toFloat()
+        item.plates.forEach { canvas.drawRoundRect(it.toRect(), radius, radius, plate) }
+    }
+
+    /** A rectangle, a parallelogram with slanted sides, or a pill. */
+    private fun drawPlate(canvas: Canvas, item: DrawItem.Plate) {
+        val box: Box = item.box
+        val path = Path()
+        if (item.pill) {
+            val radius: Float = (box.height / 2).toFloat()
+            path.addRoundRect(box.toRect(), radius, radius, Path.Direction.CW)
+        } else {
+            path.moveTo((box.x + item.slant).toFloat(), box.y.toFloat())
+            path.lineTo(box.right.toFloat(), box.y.toFloat())
+            path.lineTo((box.right - item.slant).toFloat(), box.bottom.toFloat())
+            path.lineTo(box.x.toFloat(), box.bottom.toFloat())
+            path.close()
+        }
+        val paint: Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = parse(item.color, item.alpha)
+            if (item.shadow > 0) setShadowLayer(item.shadow.toFloat(), 0f, (item.shadow / 2).toFloat(), parse("#000000", 0.55))
+        }
+        canvas.drawPath(path, paint)
+        item.border?.let { hex: String ->
+            canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = item.borderWidth.toFloat()
+                color = parse(hex)
+            })
+        }
+    }
+
+    /** An own picture, tinted like the text unless it keeps its colors, or one of the built-in shapes. */
+    private fun drawIcon(canvas: Canvas, scene: Scene, item: DrawItem.Icon) {
+        val file: String? = item.file
+        if (file != null) {
+            val image: Bitmap = scene.images[file] ?: return
+            val paint: Paint = imagePaint()
+            if (!item.original) paint.colorFilter = PorterDuffColorFilter(parse(item.color), PorterDuff.Mode.SRC_IN)
+            drawFitted(canvas, image, item.box, paint)
+            return
+        }
+        val box: Box = item.box
+        for (stroke in IconArt.shapes(item.name)) {
+            val path = Path()
+            for (i in 0 until stroke.points.size - 1 step 2) {
+                val x: Float = (box.x + stroke.points[i] * box.width).toFloat()
+                val y: Float = (box.y + stroke.points[i + 1] * box.height).toFloat()
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            if (stroke.closed) path.close()
+            canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = parse(item.color)
+                if (stroke.width > 0) {
+                    style = Paint.Style.STROKE
+                    strokeWidth = (stroke.width * box.height).toFloat()
+                    strokeCap = Paint.Cap.ROUND
+                    strokeJoin = Paint.Join.ROUND
+                }
+            })
+        }
+    }
+
+    private fun drawFitted(canvas: Canvas, image: Bitmap, box: Box, paint: Paint = imagePaint()) {
+        val scale: Double = min(box.width / image.width, box.height / image.height)
+        val width: Double = image.width * scale
+        val height: Double = image.height * scale
+        canvas.drawBitmap(image, null, Box(box.midX - width / 2, box.midY - height / 2, width, height).toRect(), paint)
+    }
+
+    private fun drawLabel(canvas: Canvas, fonts: Fonts, item: DrawItem.Label) {
+        val paint: Paint = fonts.paint(item.font, item.size).apply {
+            textAlign = Paint.Align.CENTER
+            letterSpacing = if (item.size > 0) (item.tracking / item.size).toFloat() else 0f
+        }
+        // The shadow belongs to the lowest layer only, or it would darken the text itself
+        fun shadow(on: Boolean) {
+            if (on && item.shadow) {
+                paint.setShadowLayer((item.size * 0.12).toFloat(), 0f, (item.size * 0.06).toFloat(), parse("#000000", 0.55))
+            } else {
+                paint.clearShadowLayer()
+            }
+        }
+        val x: Float = item.box.midX.toFloat()
+        val metrics: Paint.FontMetrics = paint.fontMetrics
+        val baseline: Float = item.box.midY.toFloat() - (metrics.ascent + metrics.descent) / 2
+        if (item.hollow) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeJoin = Paint.Join.ROUND
+            paint.strokeWidth = max(1.5, item.size * 0.045).toFloat()
+            paint.color = parse(item.color, item.alpha)
+            shadow(true)
+            canvas.drawText(item.text, x, baseline, paint)
+            return
+        }
+        item.outlineColor?.let { hex: String ->
+            paint.style = Paint.Style.STROKE
+            paint.strokeJoin = Paint.Join.ROUND
+            paint.strokeWidth = (2 * item.outline).toFloat()
+            paint.color = parse(hex)
+            shadow(true)
+            canvas.drawText(item.text, x, baseline, paint)
+        }
+        paint.style = Paint.Style.FILL
+        shadow(item.outlineColor == null)
+        paint.color = parse(item.color, item.alpha)
+        canvas.drawText(item.text, x, baseline, paint)
+    }
+
+    private fun imagePaint(mono: Boolean = false): Paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        if (mono) colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
+    }
+
+    private fun Box.toRect(): RectF = RectF(x.toFloat(), y.toFloat(), right.toFloat(), bottom.toFloat())
+
+    private fun parse(hex: String, alpha: Double? = null): Int {
+        val color: Int = try { Color.parseColor(hex) } catch (e: IllegalArgumentException) { Color.WHITE }
+        return if (alpha == null) color
+        else Color.argb((alpha.coerceIn(0.0, 1.0) * 255).roundToInt(), Color.red(color), Color.green(color), Color.blue(color))
+    }
+
+    /** Three passes of a box blur, close to a Gaussian blur. */
+    private fun blur(bitmap: Bitmap, radius: Int) {
+        val w: Int = bitmap.width
+        val h: Int = bitmap.height
+        var source = IntArray(w * h)
+        var target = IntArray(w * h)
+        bitmap.getPixels(source, 0, w, 0, 0, w, h)
+        fun pass(lines: Int, length: Int, lineStep: Int, step: Int) {
+            for (line in 0 until lines) {
+                val start: Int = line * lineStep
+                var r = 0
+                var g = 0
+                var b = 0
+                for (i in -radius..radius) {
+                    val p: Int = source[start + i.coerceIn(0, length - 1) * step]
+                    r += Color.red(p); g += Color.green(p); b += Color.blue(p)
+                }
+                val count: Int = 2 * radius + 1
+                for (i in 0 until length) {
+                    target[start + i * step] = Color.rgb(r / count, g / count, b / count)
+                    val add: Int = source[start + min(i + radius + 1, length - 1) * step]
+                    val drop: Int = source[start + max(i - radius, 0) * step]
+                    r += Color.red(add) - Color.red(drop)
+                    g += Color.green(add) - Color.green(drop)
+                    b += Color.blue(add) - Color.blue(drop)
+                }
+            }
+            val swap: IntArray = source
+            source = target
+            target = swap
+        }
+        repeat(3) {
+            pass(h, w, w, 1)
+            pass(w, h, 1, w)
+        }
+        bitmap.setPixels(source, 0, w, 0, 0, w, h)
+    }
+}

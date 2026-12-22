@@ -1,0 +1,226 @@
+package eu.hansolo.scorepost
+
+import android.app.Application
+import android.content.ContentResolver
+import android.content.ContentValues
+import android.content.Context
+import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.provider.MediaStore
+import android.util.LruCache
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import eu.hansolo.scorepost.core.CanvasFormat
+import eu.hansolo.scorepost.core.DrawItem
+import eu.hansolo.scorepost.core.LeagueEntry
+import eu.hansolo.scorepost.core.Library
+import eu.hansolo.scorepost.core.PhotoTransform
+import eu.hansolo.scorepost.core.Post
+import eu.hansolo.scorepost.core.PostComposer
+import eu.hansolo.scorepost.core.PostKind
+import eu.hansolo.scorepost.core.PostRequest
+import eu.hansolo.scorepost.core.TextMeasurer
+import java.io.File
+import java.util.UUID
+import kotlin.math.max
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Which post is being edited. */
+data class Target(val league: String, val kind: PostKind) {
+    val key: String get() = "$league.${kind.key}"
+}
+
+data class Inputs(val homeScore: Int, val awayScore: Int, val format: CanvasFormat, val transform: PhotoTransform)
+
+/** Photo, scores, format and zoom of the posts. Teams and layouts live in the library. */
+class EditorViewModel(application: Application) : AndroidViewModel(application) {
+    private val preferences: SharedPreferences = application.getSharedPreferences("editor", Context.MODE_PRIVATE)
+    private val photos: File = File(application.filesDir, "photos").apply { mkdirs() }
+    private val images = object : LruCache<String, Bitmap>(64 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
+    }
+    private var cachedPhoto: Pair<String, Bitmap>? = null
+    private var cachedBackdrop: Pair<String, Bitmap>? = null
+    private var cachedFonts: Pair<List<String>, Fonts>? = null
+
+    var kind: PostKind by mutableStateOf(PostKind.HALFTIME)
+    var status: String? by mutableStateOf(null)
+
+    /** Counts up when a new photo was picked, so the preview is rebuilt. */
+    var photoVersion: Int by mutableStateOf(0)
+        private set
+    private var inputs: Map<String, Inputs> by mutableStateOf(emptyMap())
+
+    fun inputs(target: Target): Inputs = inputs[target.key] ?: stored(target.key)
+
+    fun setScores(target: Target, home: Int, away: Int) =
+        update(target, inputs(target).copy(homeScore = home.coerceIn(0, 199), awayScore = away.coerceIn(0, 199)))
+
+    fun setFormat(target: Target, format: CanvasFormat) = update(target, inputs(target).copy(format = format))
+
+    fun setTransform(target: Target, transform: PhotoTransform) = update(target, inputs(target).copy(transform = transform))
+
+    private fun update(target: Target, value: Inputs) {
+        inputs = inputs + (target.key to value)
+        preferences.edit()
+            .putInt("${target.key}.home", value.homeScore)
+            .putInt("${target.key}.away", value.awayScore)
+            .putString("${target.key}.format", value.format.key)
+            .putFloat("${target.key}.scale", value.transform.scale.toFloat())
+            .putFloat("${target.key}.x", value.transform.centerX.toFloat())
+            .putFloat("${target.key}.y", value.transform.centerY.toFloat())
+            .apply()
+    }
+
+    private fun stored(key: String): Inputs = Inputs(
+        preferences.getInt("$key.home", 0),
+        preferences.getInt("$key.away", 0),
+        CanvasFormat.of(preferences.getString("$key.format", null)) ?: CanvasFormat.PORTRAIT_4X5,
+        PhotoTransform(preferences.getFloat("$key.scale", 1f).toDouble(),
+                       preferences.getFloat("$key.x", 0.5f).toDouble(),
+                       preferences.getFloat("$key.y", 0.5f).toDouble())
+    )
+
+    /** Keeps a copy of the picked photo, so it is still there after the app was closed. */
+    fun pickPhoto(target: Target, uri: Uri, name: String = "") {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val temporary = File(photos, "${target.key}.tmp")
+                    val resolver: ContentResolver = getApplication<Application>().contentResolver
+                    if (PhotoFiles.isRaw(name)) {
+                        // Only the embedded preview is kept, not the RAW data
+                        val picture: Bitmap = PhotoFiles.rawImage(resolver, uri, MAX_PHOTO)
+                        temporary.outputStream().use { check(picture.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+                    } else {
+                        resolver.openInputStream(uri)!!.use { input -> temporary.outputStream().use { input.copyTo(it) } }
+                    }
+                    check(temporary.renameTo(File(photos, target.key)))
+                }
+                cachedPhoto = null
+                cachedBackdrop = null
+                setTransform(target, PhotoTransform())
+                status = null
+                photoVersion++
+            } catch (e: Exception) {
+                status = "The photo could not be read."
+            } catch (e: OutOfMemoryError) {
+                status = "Not enough memory for this photo."
+            }
+        }
+    }
+
+    /** Composes the post and loads its images. Call off the main thread. */
+    @Synchronized
+    fun scene(library: Library, league: LeagueEntry, target: Target, home: Int, away: Int, format: CanvasFormat,
+              file: (String) -> File): Scene {
+        val fontFiles: List<String> = library.manifest.fonts.mapNotNull { library.fileName(it.file) }
+        val fonts: Fonts = cachedFonts?.takeIf { it.first == fontFiles }?.second
+            ?: Fonts.load(getApplication<Application>().assets, library, file).also { cachedFonts = Pair(fontFiles, it) }
+        val measurer = TextMeasurer { text, font, size -> fonts.paint(font, size).measureText(text).toDouble() }
+        val post: Post = PostComposer.compose(
+            PostRequest(library, league, target.kind, home, away, format) { name: String ->
+                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file(name).path, options)
+                if (options.outHeight > 0) options.outWidth.toDouble() / options.outHeight else null
+            }, measurer
+        )
+        val used: List<String> = post.items.mapNotNull {
+            when (it) {
+                is DrawItem.Overlay -> it.file
+                is DrawItem.Picture -> it.file
+                is DrawItem.Icon    -> it.file
+                else                -> null
+            }
+        }
+        val bitmaps: Map<String, Bitmap> = used.mapNotNull { name ->
+            val bitmap: Bitmap? = images.get(name) ?: BitmapFactory.decodeFile(file(name).path)?.also { images.put(name, it) }
+            bitmap?.let { name to it }
+        }.toMap()
+        val photo: Bitmap? = photo(target)
+        val backdrop: Bitmap? = photo?.let {
+            val key = "${target.key}.$photoVersion.${post.format.key}.${post.photoMono}"
+            cachedBackdrop?.takeIf { cached -> cached.first == key }?.second
+                ?: PostRenderer.backdrop(it, post.format.width, post.format.height, post.photoMono)
+                    .also { made -> cachedBackdrop = Pair(key, made) }
+        }
+        return Scene(post, bitmaps, photo, backdrop, fonts)
+    }
+
+    /** The same scene with the layout of [library], reusing the loaded images. Cheap enough while dragging. */
+    fun recompose(scene: Scene, library: Library, league: LeagueEntry, target: Target, home: Int, away: Int,
+                  format: CanvasFormat): Scene {
+        val measurer = TextMeasurer { text, font, size -> scene.fonts.paint(font, size).measureText(text).toDouble() }
+        val current: LeagueEntry = library.manifest.leagues.find { it.id == league.id } ?: league
+        val post: Post = PostComposer.compose(
+            PostRequest(library, current, target.kind, home, away, format) { name: String ->
+                scene.images[name]?.let { it.width.toDouble() / it.height }
+            }, measurer
+        )
+        return Scene(post, scene.images, scene.photo, scene.backdrop, scene.fonts)
+    }
+
+    private fun photo(target: Target): Bitmap? {
+        val key = "${target.key}.$photoVersion"
+        cachedPhoto?.let { if (it.first == key) return it.second }
+        val stored = File(photos, target.key)
+        if (!stored.isFile) return null
+        return try {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(stored)) { decoder, info, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                val longest: Int = max(info.size.width, info.size.height)
+                if (longest > MAX_PHOTO) {
+                    decoder.setTargetSize(info.size.width * MAX_PHOTO / longest, info.size.height * MAX_PHOTO / longest)
+                }
+            }.also { cachedPhoto = Pair(key, it) }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** Draws the post at full size and stores it as PNG or JPEG in Pictures/ScorePost. */
+    fun save(scene: Scene, transform: PhotoTransform, jpeg: Boolean) {
+        viewModelScope.launch {
+            status = try {
+                withContext(Dispatchers.IO) { write(scene, transform, jpeg) }
+                "Saved to Pictures/ScorePost."
+            } catch (e: Exception) {
+                "Saving failed: ${e.message}"
+            }
+        }
+    }
+
+    private fun write(scene: Scene, transform: PhotoTransform, jpeg: Boolean) {
+        val bitmap: Bitmap = Bitmap.createBitmap(scene.post.format.width, scene.post.format.height, Bitmap.Config.ARGB_8888)
+        PostRenderer.draw(Canvas(bitmap), scene, transform)
+        val resolver: ContentResolver = getApplication<Application>().contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "ScorePost-${UUID.randomUUID().toString().take(8)}.${if (jpeg) "jpg" else "png"}")
+            put(MediaStore.Images.Media.MIME_TYPE, if (jpeg) "image/jpeg" else "image/png")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/ScorePost")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val uri: Uri = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
+        try {
+            checkNotNull(resolver.openOutputStream(uri)).use { val type: Bitmap.CompressFormat = if (jpeg) Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG
+                check(bitmap.compress(type, if (jpeg) 95 else 100, it)) }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            throw e
+        }
+    }
+
+    private companion object {
+        const val MAX_PHOTO: Int = 4096
+    }
+}
