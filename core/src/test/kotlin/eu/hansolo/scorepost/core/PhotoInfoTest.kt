@@ -45,4 +45,10 @@ class PhotoInfoTest {
         assertEquals(null, PhotoInfo.xmpRating("<xmp:Label>Red</xmp:Label>"))
         assertEquals(null, PhotoInfo.read(source(raw(ByteOrder.LITTLE_ENDIAN).copyOf(30))).rating)
     }
+
+    @Test
+    fun warnsAboutSmallPreviewsOnly() {
+        assertEquals(true, PhotoInfo.isSmallPreview(1080, 1616))
+        assertEquals(false, PhotoInfo.isSmallPreview(4096, 2731))
+    }
 }

@@ -21,6 +21,8 @@ import eu.hansolo.scorepost.core.CanvasFormat
 import eu.hansolo.scorepost.core.DrawItem
 import eu.hansolo.scorepost.core.LeagueEntry
 import eu.hansolo.scorepost.core.Library
+import eu.hansolo.scorepost.core.PhotoAdjust
+import eu.hansolo.scorepost.core.PhotoInfo
 import eu.hansolo.scorepost.core.PhotoTransform
 import eu.hansolo.scorepost.core.Post
 import eu.hansolo.scorepost.core.PostComposer
@@ -39,7 +41,8 @@ data class Target(val league: String, val kind: PostKind) {
     val key: String get() = "$league.${kind.key}"
 }
 
-data class Inputs(val homeScore: Int, val awayScore: Int, val format: CanvasFormat, val transform: PhotoTransform)
+data class Inputs(val homeScore: Int, val awayScore: Int, val format: CanvasFormat, val transform: PhotoTransform,
+                  val brightness: Double = 0.0, val contrast: Double = 0.0)
 
 /** Photo, scores, format and zoom of the posts. Teams and layouts live in the library. */
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
@@ -49,6 +52,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
     }
     private var cachedPhoto: Pair<String, Bitmap>? = null
+    private var cachedAdjusted: Pair<String, Bitmap>? = null
     private var cachedBackdrop: Pair<String, Bitmap>? = null
     private var cachedFonts: Pair<List<String>, Fonts>? = null
 
@@ -69,6 +73,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setTransform(target: Target, transform: PhotoTransform) = update(target, inputs(target).copy(transform = transform))
 
+    /** Brightness and contrast belong to the current photo, not to the style of the post. */
+    fun setAdjustment(target: Target, brightness: Double, contrast: Double) =
+        update(target, inputs(target).copy(brightness = brightness, contrast = contrast))
+
     private fun update(target: Target, value: Inputs) {
         inputs = inputs + (target.key to value)
         preferences.edit()
@@ -78,6 +86,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             .putFloat("${target.key}.scale", value.transform.scale.toFloat())
             .putFloat("${target.key}.x", value.transform.centerX.toFloat())
             .putFloat("${target.key}.y", value.transform.centerY.toFloat())
+            .putFloat("${target.key}.brightness", value.brightness.toFloat())
+            .putFloat("${target.key}.contrast", value.contrast.toFloat())
             .apply()
     }
 
@@ -87,8 +97,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         CanvasFormat.of(preferences.getString("$key.format", null)) ?: CanvasFormat.PORTRAIT_4X5,
         PhotoTransform(preferences.getFloat("$key.scale", 1f).toDouble(),
                        preferences.getFloat("$key.x", 0.5f).toDouble(),
-                       preferences.getFloat("$key.y", 0.5f).toDouble())
+                       preferences.getFloat("$key.y", 0.5f).toDouble()),
+        preferences.getFloat("$key.brightness", 0f).toDouble(),
+        preferences.getFloat("$key.contrast", 0f).toDouble()
     )
+
+    /** A note about the current photo of this post, kept with the photo. */
+    fun photoNote(target: Target): String? {
+        photoVersion   // read, so the screen follows a new pick
+        return preferences.getString("${target.key}.note", null)
+    }
 
     /** Keeps a copy of the picked photo, so it is still there after the app was closed. */
     fun pickPhoto(target: Target, uri: Uri, name: String = "") {
@@ -97,18 +115,25 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 withContext(Dispatchers.IO) {
                     val temporary = File(photos, "${target.key}.tmp")
                     val resolver: ContentResolver = getApplication<Application>().contentResolver
+                    var note: String? = null
                     if (PhotoFiles.isRaw(name)) {
                         // Only the embedded preview is kept, not the RAW data
                         val picture: Bitmap = PhotoFiles.rawImage(resolver, uri, MAX_PHOTO)
+                        if (PhotoInfo.isSmallPreview(picture.width, picture.height)) {
+                            note = "This RAW file only has a small preview (${picture.width} × ${picture.height}). " +
+                                   "The post may look soft; a JPEG from the camera is sharper."
+                        }
                         temporary.outputStream().use { check(picture.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
                     } else {
                         resolver.openInputStream(uri)!!.use { input -> temporary.outputStream().use { input.copyTo(it) } }
                     }
                     check(temporary.renameTo(File(photos, target.key)))
+                    preferences.edit().putString("${target.key}.note", note).apply()
                 }
                 cachedPhoto = null
+                cachedAdjusted = null
                 cachedBackdrop = null
-                setTransform(target, PhotoTransform())
+                update(target, inputs(target).copy(transform = PhotoTransform(), brightness = 0.0, contrast = 0.0))
                 status = null
                 photoVersion++
             } catch (e: Exception) {
@@ -146,9 +171,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             val bitmap: Bitmap? = images.get(name) ?: BitmapFactory.decodeFile(file(name).path)?.also { images.put(name, it) }
             bitmap?.let { name to it }
         }.toMap()
-        val photo: Bitmap? = photo(target)
+        val adjustment: Inputs = inputs(target)
+        val photo: Bitmap? = photo(target)?.let { adjusted(target, it, adjustment.brightness, adjustment.contrast) }
         val backdrop: Bitmap? = photo?.let {
-            val key = "${target.key}.$photoVersion.${post.format.key}.${post.photoMono}"
+            val key = "${target.key}.$photoVersion.${post.format.key}.${post.photoMono}" +
+                      ".${adjustment.brightness}.${adjustment.contrast}"
             cachedBackdrop?.takeIf { cached -> cached.first == key }?.second
                 ?: PostRenderer.backdrop(it, post.format.width, post.format.height, post.photoMono)
                     .also { made -> cachedBackdrop = Pair(key, made) }
@@ -167,6 +194,27 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             }, measurer
         )
         return Scene(post, scene.images, scene.photo, scene.backdrop, scene.fonts)
+    }
+
+    /** A changed copy of the photo; the picked photo itself stays as it is. Worked in strips to save memory. */
+    private fun adjusted(target: Target, photo: Bitmap, brightness: Double, contrast: Double): Bitmap {
+        if (brightness == 0.0 && contrast == 0.0) {
+            cachedAdjusted = null
+            return photo
+        }
+        val key = "${target.key}.$photoVersion.$brightness.$contrast"
+        cachedAdjusted?.let { if (it.first == key) return it.second }
+        val table: IntArray = PhotoAdjust.table(brightness, contrast)
+        val result: Bitmap = Bitmap.createBitmap(photo.width, photo.height, Bitmap.Config.ARGB_8888)
+        val strip = IntArray(photo.width * STRIP)
+        for (top in 0 until photo.height step STRIP) {
+            val rows: Int = minOf(STRIP, photo.height - top)
+            photo.getPixels(strip, 0, photo.width, 0, top, photo.width, rows)
+            PhotoAdjust.apply(strip, photo.width * rows, table)
+            result.setPixels(strip, 0, photo.width, 0, top, photo.width, rows)
+        }
+        cachedAdjusted = Pair(key, result)
+        return result
     }
 
     private fun photo(target: Target): Bitmap? {
@@ -222,5 +270,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private companion object {
         const val MAX_PHOTO: Int = 4096
+        const val STRIP: Int = 128
     }
 }

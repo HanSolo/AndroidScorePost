@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.core.content.edit
 
 class MainActivity : ComponentActivity() {
     private val library: LibraryViewModel by viewModels()
@@ -55,7 +56,7 @@ class MainActivity : ComponentActivity() {
                 }
                 if (showIntro) {
                     IntroTour {
-                        preferences.edit().putBoolean("introSeen", true).apply()
+                        preferences.edit { putBoolean("introSeen", true) }
                         showIntro = false
                     }
                 }

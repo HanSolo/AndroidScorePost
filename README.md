@@ -11,6 +11,14 @@ Native Android version of ScorePost. Kotlin, Jetpack Compose, minSdk 29.
 2. Tests: `./gradlew :core:test`
 3. Run `app` on a device.
 
+## What's New (0.15)
+- Brightness and contrast sliders on the Photo tab, for photos taken in dim gyms. They change only the current
+  photo, are not part of the .scorepost package and start at zero again with a new photo.
+
+## What's New (0.14)
+- A note appears when a RAW file only has a small preview (for example many Sony ARW files), because the post
+  may then look soft.
+
 ## What's New (0.13)
 - A short intro on the first start. "Show intro" in the Library tab opens it again.
 

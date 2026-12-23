@@ -21,6 +21,11 @@ data class PhotoInfo(val rating: Int?, val orientation: Int, val previews: List<
     val largest: EmbeddedJpeg? get() = previews.lastOrNull()
 
     companion object {
+        /** Previews with a shorter long side than this can look soft in a post. */
+        private const val SHARP_SIDE: Int = 2160
+
+        fun isSmallPreview(width: Int, height: Int): Boolean = maxOf(width, height) < SHARP_SIDE
+
         private const val XMP_HEAD: Int = 256 * 1024
         private val RATING = Regex("""xmp:Rating(?:>\s*|\s*=\s*["'])(-?\d)""")
 

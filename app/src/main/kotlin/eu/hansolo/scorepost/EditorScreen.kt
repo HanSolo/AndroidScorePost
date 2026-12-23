@@ -68,7 +68,7 @@ fun EditorScreen(library: LibraryViewModel, editor: EditorViewModel) {
     val inputs: Inputs = editor.inputs(target)
     val hasOverlay: Boolean = PostComposer.overlay(content, league, target.kind) != null
     val scene: Scene? by produceState<Scene?>(null, content, target, inputs.homeScore, inputs.awayScore, inputs.format,
-                                              editor.photoVersion) {
+                                              inputs.brightness, inputs.contrast, editor.photoVersion) {
         value = withContext(Dispatchers.Default) {
             try {
                 editor.scene(content, league, target, inputs.homeScore, inputs.awayScore, inputs.format, library::logoFile)
@@ -140,7 +140,7 @@ fun EditorScreen(library: LibraryViewModel, editor: EditorViewModel) {
         // A fixed height, so the preview does not jump when the panel changes
         Column(Modifier.height(196.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (panel == "Photo") {
-                PhotoPanel(library, content, league, editor.kind)
+                PhotoPanel(library, content, league, editor.kind, editor)
             } else if (panel == "Layout") {
                 LayoutPanel(library, content, league, editor.kind)
                 Toggle("Instagram safe zone", safeZone) { safeZone = it }
@@ -190,6 +190,9 @@ fun EditorScreen(library: LibraryViewModel, editor: EditorViewModel) {
                     }
                 }
             }
+        }
+        editor.photoNote(target)?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
         }
         editor.status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
