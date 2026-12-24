@@ -37,12 +37,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Which post is being edited. */
-data class Target(val league: String, val kind: PostKind) {
+data class Target(val league: String, val kind: PostKind, val owner: String? = null) {
+    /** Scores and format are kept per league and kind of post. */
     val key: String get() = "$league.${kind.key}"
+
+    /** Photo, zoom and note; Game Day keeps them per home team, like iOS. */
+    val photoKey: String get() = if (kind == PostKind.GAME_DAY && owner != null) "$key.$owner" else key
 }
 
-data class Inputs(val homeScore: Int, val awayScore: Int, val format: CanvasFormat, val transform: PhotoTransform,
-                  val brightness: Double = 0.0, val contrast: Double = 0.0)
+data class Inputs(val homeScore: Int, val awayScore: Int, val format: CanvasFormat, val transform: PhotoTransform)
 
 /** Photo, scores, format and zoom of the posts. Teams and layouts live in the library. */
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
@@ -63,19 +66,53 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     var photoVersion: Int by mutableStateOf(0)
         private set
     private var inputs: Map<String, Inputs> by mutableStateOf(emptyMap())
+    private var transforms: Map<String, PhotoTransform> by mutableStateOf(emptyMap())
+    private val settings: SharedPreferences = preferences
 
-    fun inputs(target: Target): Inputs = inputs[target.key] ?: stored(target.key)
+    /* What the user set up, remembered for the next start */
+    var designMode: Boolean by mutableStateOf(settings.getBoolean("designMode", false))
+        private set
+    var safeZone: Boolean by mutableStateOf(settings.getBoolean("safeZone", false))
+        private set
+    var jpeg: Boolean by mutableStateOf(settings.getBoolean("jpeg", false))
+        private set
+    var grid: Boolean by mutableStateOf(settings.getBoolean("grid", false))
+        private set
+    var gridStep: Double by mutableStateOf(settings.getFloat("gridStep", 0.05f).toDouble())
+        private set
+    var panelSize: Int by mutableStateOf(settings.getInt("panelSize", 0))
+        private set
+
+    /** The item picked in the preview while arranging. */
+    var selected: String? by mutableStateOf<String?>(null)
+    var saving: Boolean by mutableStateOf(false)
+        private set
+
+    fun chooseDesignMode(on: Boolean) { designMode = on; settings.edit().putBoolean("designMode", on).apply() }
+    fun chooseSafeZone(on: Boolean) { safeZone = on; settings.edit().putBoolean("safeZone", on).apply() }
+    fun chooseJpeg(on: Boolean) { jpeg = on; settings.edit().putBoolean("jpeg", on).apply() }
+    fun chooseGrid(on: Boolean) { grid = on; settings.edit().putBoolean("grid", on).apply() }
+    fun chooseGridStep(step: Double) { gridStep = step; settings.edit().putFloat("gridStep", step.toFloat()).apply() }
+    fun choosePanelSize(size: Int) { panelSize = size.coerceIn(0, 2); settings.edit().putInt("panelSize", panelSize).apply() }
+
+    fun inputs(target: Target): Inputs {
+        val kept: Inputs = inputs[target.key] ?: stored(target.key)
+        return kept.copy(transform = transforms[target.photoKey] ?: storedTransform(target))
+    }
 
     fun setScores(target: Target, home: Int, away: Int) =
         update(target, inputs(target).copy(homeScore = home.coerceIn(0, 199), awayScore = away.coerceIn(0, 199)))
 
     fun setFormat(target: Target, format: CanvasFormat) = update(target, inputs(target).copy(format = format))
 
-    fun setTransform(target: Target, transform: PhotoTransform) = update(target, inputs(target).copy(transform = transform))
-
-    /** Brightness and contrast belong to the current photo, not to the style of the post. */
-    fun setAdjustment(target: Target, brightness: Double, contrast: Double) =
-        update(target, inputs(target).copy(brightness = brightness, contrast = contrast))
+    fun setTransform(target: Target, transform: PhotoTransform) {
+        transforms = transforms + (target.photoKey to transform)
+        preferences.edit()
+            .putFloat("${target.photoKey}.scale", transform.scale.toFloat())
+            .putFloat("${target.photoKey}.x", transform.centerX.toFloat())
+            .putFloat("${target.photoKey}.y", transform.centerY.toFloat())
+            .apply()
+    }
 
     private fun update(target: Target, value: Inputs) {
         inputs = inputs + (target.key to value)
@@ -83,11 +120,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             .putInt("${target.key}.home", value.homeScore)
             .putInt("${target.key}.away", value.awayScore)
             .putString("${target.key}.format", value.format.key)
-            .putFloat("${target.key}.scale", value.transform.scale.toFloat())
-            .putFloat("${target.key}.x", value.transform.centerX.toFloat())
-            .putFloat("${target.key}.y", value.transform.centerY.toFloat())
-            .putFloat("${target.key}.brightness", value.brightness.toFloat())
-            .putFloat("${target.key}.contrast", value.contrast.toFloat())
             .apply()
     }
 
@@ -95,17 +127,55 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         preferences.getInt("$key.home", 0),
         preferences.getInt("$key.away", 0),
         CanvasFormat.of(preferences.getString("$key.format", null)) ?: CanvasFormat.PORTRAIT_4X5,
-        PhotoTransform(preferences.getFloat("$key.scale", 1f).toDouble(),
-                       preferences.getFloat("$key.x", 0.5f).toDouble(),
-                       preferences.getFloat("$key.y", 0.5f).toDouble()),
-        preferences.getFloat("$key.brightness", 0f).toDouble(),
-        preferences.getFloat("$key.contrast", 0f).toDouble()
+        PhotoTransform()
     )
+
+    private fun storedTransform(target: Target): PhotoTransform {
+        // A photo from before 0.18 has its zoom under the key without the team
+        val key: String = if (preferences.contains("${target.photoKey}.scale") || File(photos, target.photoKey).exists()) target.photoKey
+                          else target.key
+        return PhotoTransform(preferences.getFloat("$key.scale", 1f).toDouble(),
+                              preferences.getFloat("$key.x", 0.5f).toDouble(),
+                              preferences.getFloat("$key.y", 0.5f).toDouble())
+    }
+
+    /** Before 0.18 Game Day had one photo per league. It goes to the home team that is chosen first. */
+    private fun adopt(target: Target) {
+        val old = File(photos, target.key)
+        val new = File(photos, target.photoKey)
+        if (target.photoKey == target.key || new.exists() || !old.isFile) return
+        val transform: PhotoTransform = storedTransform(target)
+        val note: String? = preferences.getString("${target.key}.note", null)
+        if (old.renameTo(new)) {
+            preferences.edit()
+                .putFloat("${target.photoKey}.scale", transform.scale.toFloat())
+                .putFloat("${target.photoKey}.x", transform.centerX.toFloat())
+                .putFloat("${target.photoKey}.y", transform.centerY.toFloat())
+                .putString("${target.photoKey}.note", note)
+                .apply()
+        }
+    }
+
+    fun hasPhoto(target: Target): Boolean {
+        photoVersion   // read, so the screen follows a new pick
+        return File(photos, target.photoKey).isFile || File(photos, target.key).isFile
+    }
+
+    fun removePhoto(target: Target) {
+        adopt(target)
+        File(photos, target.photoKey).delete()
+        preferences.edit().remove("${target.photoKey}.note").apply()
+        setTransform(target, PhotoTransform())
+        cachedPhoto = null
+        cachedAdjusted = null
+        cachedBackdrop = null
+        photoVersion++
+    }
 
     /** A note about the current photo of this post, kept with the photo. */
     fun photoNote(target: Target): String? {
         photoVersion   // read, so the screen follows a new pick
-        return preferences.getString("${target.key}.note", null)
+        return preferences.getString("${target.photoKey}.note", null)
     }
 
     /** Keeps a copy of the picked photo, so it is still there after the app was closed. */
@@ -113,7 +183,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val temporary = File(photos, "${target.key}.tmp")
+                    val temporary = File(photos, "${target.photoKey}.tmp")
                     val resolver: ContentResolver = getApplication<Application>().contentResolver
                     var note: String? = null
                     if (PhotoFiles.isRaw(name)) {
@@ -127,13 +197,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     } else {
                         resolver.openInputStream(uri)!!.use { input -> temporary.outputStream().use { input.copyTo(it) } }
                     }
-                    check(temporary.renameTo(File(photos, target.key)))
-                    preferences.edit().putString("${target.key}.note", note).apply()
+                    check(temporary.renameTo(File(photos, target.photoKey)))
+                    preferences.edit().putString("${target.photoKey}.note", note).apply()
                 }
                 cachedPhoto = null
                 cachedAdjusted = null
                 cachedBackdrop = null
-                update(target, inputs(target).copy(transform = PhotoTransform(), brightness = 0.0, contrast = 0.0))
+                setTransform(target, PhotoTransform())
                 status = null
                 photoVersion++
             } catch (e: Exception) {
@@ -171,11 +241,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             val bitmap: Bitmap? = images.get(name) ?: BitmapFactory.decodeFile(file(name).path)?.also { images.put(name, it) }
             bitmap?.let { name to it }
         }.toMap()
-        val adjustment: Inputs = inputs(target)
-        val photo: Bitmap? = photo(target)?.let { adjusted(target, it, adjustment.brightness, adjustment.contrast) }
-        val backdrop: Bitmap? = photo?.let {
-            val key = "${target.key}.$photoVersion.${post.format.key}.${post.photoMono}" +
-                      ".${adjustment.brightness}.${adjustment.contrast}"
+        val original: Bitmap? = photo(target)
+        val photo: Bitmap? = original?.let { adjusted(target, it, post.brightness, post.contrast) }
+        // The blurred backdrop is made from the photo as it was taken, as on iOS
+        val backdrop: Bitmap? = original?.let {
+            val key = "${target.photoKey}.$photoVersion.${post.format.key}.${post.photoMono}"
             cachedBackdrop?.takeIf { cached -> cached.first == key }?.second
                 ?: PostRenderer.backdrop(it, post.format.width, post.format.height, post.photoMono)
                     .also { made -> cachedBackdrop = Pair(key, made) }
@@ -202,7 +272,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             cachedAdjusted = null
             return photo
         }
-        val key = "${target.key}.$photoVersion.$brightness.$contrast"
+        val key = "${target.photoKey}.$photoVersion.$brightness.$contrast"
         cachedAdjusted?.let { if (it.first == key) return it.second }
         val table: IntArray = PhotoAdjust.table(brightness, contrast)
         val result: Bitmap = Bitmap.createBitmap(photo.width, photo.height, Bitmap.Config.ARGB_8888)
@@ -218,9 +288,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun photo(target: Target): Bitmap? {
-        val key = "${target.key}.$photoVersion"
+        adopt(target)
+        val key = "${target.photoKey}.$photoVersion"
         cachedPhoto?.let { if (it.first == key) return it.second }
-        val stored = File(photos, target.key)
+        val stored = File(photos, target.photoKey)
         if (!stored.isFile) return null
         return try {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(stored)) { decoder, info, _ ->
@@ -236,13 +307,20 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /** Draws the post at full size and stores it as PNG or JPEG in Pictures/ScorePost. */
-    fun save(scene: Scene, transform: PhotoTransform, jpeg: Boolean) {
+    fun save(scene: Scene, transform: PhotoTransform) {
+        if (saving) return
+        saving = true
+        val jpeg: Boolean = this.jpeg
         viewModelScope.launch {
             status = try {
                 withContext(Dispatchers.IO) { write(scene, transform, jpeg) }
                 "Saved to Pictures/ScorePost."
             } catch (e: Exception) {
                 "Saving failed: ${e.message}"
+            } catch (e: OutOfMemoryError) {
+                "Saving failed: not enough memory."
+            } finally {
+                saving = false
             }
         }
     }

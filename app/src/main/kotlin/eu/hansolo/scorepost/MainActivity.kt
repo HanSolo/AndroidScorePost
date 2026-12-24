@@ -1,6 +1,7 @@
 package eu.hansolo.scorepost
 
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -25,7 +26,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.core.content.edit
 
 class MainActivity : ComponentActivity() {
     private val library: LibraryViewModel by viewModels()
@@ -34,6 +34,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Not again when the screen is only rebuilt
+        if (savedInstanceState == null) open(intent)
         val preferences: SharedPreferences = getSharedPreferences("app", Context.MODE_PRIVATE)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
@@ -51,12 +53,13 @@ class MainActivity : ComponentActivity() {
                     }
                 ) { insets ->
                     Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
-                        if (showLibrary) LibraryScreen(library, onShowIntro = { showIntro = true }) else EditorScreen(library, editor)
+                        // The question how to import is asked on the library screen
+                        if (showLibrary || library.pendingImport != null) LibraryScreen(library, onShowIntro = { showIntro = true }) else EditorScreen(library, editor)
                     }
                 }
                 if (showIntro) {
                     IntroTour {
-                        preferences.edit { putBoolean("introSeen", true) }
+                        preferences.edit().putBoolean("introSeen", true).apply()
                         showIntro = false
                     }
                 }
@@ -69,5 +72,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        open(intent)
+    }
+
+    /** A .scorepost file chosen in another app. */
+    private fun open(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        intent.data?.let { library.openPackage(it) }
     }
 }

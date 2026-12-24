@@ -85,9 +85,37 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     fun renameLeague(id: String, name: String) = change { it.renameLeague(id, name) }
 
-    fun deleteLeague(id: String) = change { it.deleteLeague(id) }
+    /** Also removes the photos kept for this league. */
+    fun deleteLeague(id: String) {
+        File(getApplication<Application>().filesDir, "photos").listFiles()
+            ?.filter { it.name.startsWith("$id.") }
+            ?.forEach { it.delete() }
+        change { it.deleteLeague(id) }
+    }
 
-    fun deleteTeam(leagueId: String, teamId: String) = change { it.deleteTeam(leagueId, teamId) }
+    /** Also removes the Game Day photo kept for this home team. */
+    fun deleteTeam(leagueId: String, teamId: String) {
+        gameDayPhoto(leagueId, teamId).delete()
+        change { it.deleteTeam(leagueId, teamId) }
+    }
+
+    fun moveTeam(fromId: String, toId: String, teamId: String) {
+        gameDayPhoto(fromId, teamId).renameTo(gameDayPhoto(toId, teamId))
+        change { it.moveTeam(fromId, toId, teamId) }
+    }
+
+    private fun gameDayPhoto(leagueId: String, teamId: String): File =
+        File(getApplication<Application>().filesDir, "photos/$leagueId.${PostKind.GAME_DAY.key}.$teamId")
+
+    fun removeLogo(leagueId: String, teamId: String) = change { it.removeLogo(leagueId, teamId) }
+
+    fun setLeagueIcon(leagueId: String, uri: Uri?) = mutate { current ->
+        val data: ByteArray? = uri?.let { LogoProcessor.normalizedPng(getApplication<Application>().contentResolver, it) }
+        val fileName: String? = data?.let { "${UUID.randomUUID()}.png" }
+        val next: Library = current.setLeagueIcon(leagueId, fileName)
+        store.save(next, if (fileName != null) mapOf(fileName to data) else emptyMap())
+        next
+    }
 
     fun chooseTeams(leagueId: String, home: String?, away: String?) = change { it.chooseTeams(leagueId, home, away) }
 
@@ -95,7 +123,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         val data: ByteArray? = logo?.let { LogoProcessor.normalizedPng(getApplication<Application>().contentResolver, it) }
         val fileName: String? = data?.let { "${UUID.randomUUID()}.png" }
         val next: Library = current.putTeam(leagueId, teamId ?: UUID.randomUUID().toString(), name, city, fileName)
-        val newFiles: Map<String, ByteArray> = if (fileName != null && data != null) mapOf(fileName to data) else emptyMap()
+        val newFiles: Map<String, ByteArray> = if (fileName != null) mapOf(fileName to data) else emptyMap()
         store.save(next, newFiles)
         next
     }
@@ -138,9 +166,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         val data: ByteArray = current.toPackage(store::read).toBytes()
                         checkNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(data) }
                     }
-                    val missing: List<String> = current.teamsWithoutLogo()
-                    if (missing.isEmpty()) "Package exported."
-                    else "Package exported. iOS will not add these teams because they have no logo: ${missing.joinToString()}."
+                    "Package exported."
                 } catch (e: Exception) {
                     discard(resolver, uri)
                     "Export failed: ${e.message}"

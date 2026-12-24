@@ -11,22 +11,19 @@ class PhotoAdjustTest {
     }
 
     @Test
-    fun endsStayAndCurvesNeverFall() {
-        listOf(-1.0, -0.4, 0.4, 1.0).forEach { brightness: Double ->
-            listOf(-0.5, 0.0, 0.5).forEach { contrast: Double ->
-                val table: IntArray = PhotoAdjust.table(brightness, contrast)
-                assertEquals(0, table[0])
-                assertEquals(255, table[255])
-                assertTrue((1..255).all { table[it] >= table[it - 1] })
-            }
-        }
+    fun brighterDoublesTheLightAndDarkerMixesInBlack() {
+        assertEquals(128, PhotoAdjust.table(1.0, 0.0)[64])
+        assertEquals(255, PhotoAdjust.table(1.0, 0.0)[200])
+        assertEquals(60, PhotoAdjust.table(-1.0, 0.0)[200])
+        assertEquals(0, PhotoAdjust.table(1.0, 0.0)[0])
     }
 
     @Test
-    fun brightnessLiftsMidtonesAndContrastSpreadsThem() {
-        assertTrue(PhotoAdjust.table(0.5, 0.0)[80] > 100)
-        val contrasted: IntArray = PhotoAdjust.table(0.0, 0.5)
-        assertTrue(contrasted[64] < 64 && contrasted[192] > 192)
+    fun contrastWorksAroundTheMiddle() {
+        val more: IntArray = PhotoAdjust.table(0.0, 1.0)
+        assertTrue(more[64] < 64 && more[192] > 192)
+        val less: IntArray = PhotoAdjust.table(0.0, -1.0)
+        assertTrue(less[0] > 0 && less[255] < 255)
     }
 
     @Test

@@ -88,7 +88,36 @@ data class PhotoInfo(val rating: Int?, val orientation: Int, val previews: List<
                 }
                 open.add(number(entries, count * 12, 4))
             }
-            return PhotoInfo(xmp ?: tagged, orientation, previews.distinct().sortedBy { it.length })
+            return PhotoInfo(xmp ?: tagged ?: sonyRating(source, little, first, ::number), orientation,
+                             previews.distinct().sortedBy { it.length })
+        }
+
+        /** Sony writes no XMP: the stars are tag 0x2002 of its MakerNote (IFD0, Exif IFD, MakerNote). */
+        private fun sonyRating(source: ByteSource, little: Boolean, first: Long, number: (ByteArray, Int, Int) -> Long): Int? {
+            /* The type and the 4 value bytes of the tag in the directory at [start] */
+            fun find(start: Long, wanted: Int): Pair<Int, ByteArray>? {
+                if (start <= 0 || start + 2 > source.size) return null
+                val count: Int = number(source.read(start, 2), 0, 2).toInt()
+                if (count > 1000 || start + 2 + count * 12L > source.size) return null
+                val entries: ByteArray = source.read(start + 2, count * 12)
+                val index: Int = (0 until count).firstOrNull { number(entries, it * 12, 2).toInt() == wanted } ?: return null
+                return Pair(number(entries, index * 12 + 2, 2).toInt(), entries.copyOfRange(index * 12 + 8, index * 12 + 12))
+            }
+            fun pointer(start: Long, tag: Int): Long? = find(start, tag)?.let { number(it.second, 0, 4) }
+
+            // Only Sony: the tag means something else for other makes
+            val make: Long = pointer(first, 0x010F) ?: return null
+            if (make + 4 > source.size || source.read(make, 4).decodeToString() != "SONY") return null
+            val exif: Long = pointer(first, 0x8769) ?: return null
+            var note: Long = pointer(exif, 0x927C) ?: return null
+            if (note + 8 <= source.size && source.read(note, 8).decodeToString() == "SONY DSC") note += 12
+            val (type, value) = find(note, 0x2002) ?: return null
+            val stars: Long = when (type) {
+                3    -> number(value, 0, 2)
+                4    -> number(value, 0, 4)
+                else -> return null
+            }
+            return stars.toInt().takeIf { it in 0..5 }
         }
     }
 }

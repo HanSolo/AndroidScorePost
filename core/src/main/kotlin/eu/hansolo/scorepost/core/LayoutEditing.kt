@@ -1,6 +1,7 @@
 package eu.hansolo.scorepost.core
 
 import java.util.Base64
+import kotlin.math.abs
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -125,6 +126,14 @@ fun Library.updateOverlay(id: String, name: String, format: CanvasFormat, orient
     return next.replaceChoice(id, next.customChoice(entry))
 }
 
+/** The looks that use the overlay get the new name too; everything else about it stays. */
+fun Library.renameOverlay(id: String, name: String): Library {
+    val old: OverlayEntry = manifest.overlays.find { it.id == id } ?: return this
+    val entry: OverlayEntry = old.copy(name = name)
+    val next: Library = copy(manifest = manifest.copy(overlays = manifest.overlays.map { if (it.id == id) entry else it }))
+    return next.replaceChoice(id, next.customChoice(entry))
+}
+
 /** Posts that used it go back to the built-in overlay. */
 fun Library.deleteOverlay(id: String): Library =
     replaceChoice(id, emptyChoice("builtIn"))
@@ -139,6 +148,8 @@ class LookValues internal constructor(private val node: Node) {
     fun flag(key: String): Boolean? = node.bool(key)
     fun number(key: String): Double? = node.double(key)
     val text: LookValues get() = LookValues(node.child("text"))
+    /** The box behind the title of the player post, on its text style. */
+    val titleItem: LookValues get() = LookValues(node.child("titleItem"))
     /** Own settings of one part of the player post, on its text style. */
     fun part(name: String): LookValues = LookValues(node.child("parts").child(name))
 }
@@ -190,4 +201,22 @@ fun Library.setPlayerPart(leagueId: String, part: String, field: String, value: 
     if (value == null) own.remove(field) else own[field] = value
     if (own.isEmpty()) parts.remove(part) else parts[part] = JsonObject(own)
     return editText(leagueId, PostKind.PLAYER, "parts", if (parts.isEmpty()) null else JsonObject(parts))
+}
+
+/** Brightness or contrast of the photo of this kind of post; 0 is not stored. [key] is "photoBrightness" or "photoContrast". */
+fun Library.setPhotoAdjust(leagueId: String, kind: PostKind, key: String, value: Double): Library {
+    val limited: Double = value.coerceIn(-1.0, 1.0)
+    return editLook(leagueId, kind, mapOf(key to if (abs(limited) < 0.005) null else JsonPrimitive(limited)))
+}
+
+/** Fonts, colors, outline and sizes of this kind of post go back to the defaults, including the player parts. */
+fun Library.resetTextSettings(leagueId: String, kind: PostKind): Library = editLook(leagueId, kind, mapOf("text" to null))
+
+/** One option of the box behind the title of the player post; null removes it. */
+fun Library.setPlayerTitleItem(leagueId: String, field: String, value: JsonPrimitive?): Library {
+    val league: LeagueEntry = manifest.leagues.find { it.id == leagueId } ?: return this
+    val text: JsonObject? = (decodeLooks(league)[PostKind.PLAYER.key] as? JsonObject)?.get("text") as? JsonObject
+    val item: MutableMap<String, JsonElement> = (text?.get("titleItem") as? JsonObject).orEmpty().toMutableMap()
+    if (value == null) item.remove(field) else item[field] = value
+    return editText(leagueId, PostKind.PLAYER, "titleItem", if (item.isEmpty()) null else JsonObject(item))
 }

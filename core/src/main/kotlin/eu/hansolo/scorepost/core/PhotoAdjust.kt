@@ -1,21 +1,20 @@
 package eu.hansolo.scorepost.core
 
-import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
- * Brightness and contrast of a photo as a lookup table for each color channel. Black stays black and white stays
- * white: brightness lifts or lowers the midtones, contrast bends the curve into an S without clipping.
+ * Brightness and contrast of a photo as a lookup table for each color channel, the same arithmetic as CanvasView.swift:
+ * brighter multiplies the light (+1 doubles it), darker mixes in black, contrast stretches around the middle.
  */
 object PhotoAdjust {
-    /** [brightness] from -1 to 1, [contrast] from -0.5 to 0.5; 0 changes nothing. */
+    /** [brightness] and [contrast] from -1 to 1; 0 changes nothing. */
     fun table(brightness: Double, contrast: Double): IntArray {
-        val gamma: Double = 2.0.pow(-brightness.coerceIn(-1.0, 1.0))
-        val strength: Double = contrast.coerceIn(-0.5, 0.5)
+        val b: Double = brightness.coerceIn(-1.0, 1.0)
+        val gain: Double = if (b >= 0) 1 + b else 1 + 0.7 * b
+        val factor: Double = 1 + 0.5 * contrast.coerceIn(-1.0, 1.0)
         return IntArray(256) { value: Int ->
-            val lit: Double = (value / 255.0).pow(gamma)
-            val curve: Double = lit * lit * (3 - 2 * lit)
-            ((lit + 2 * strength * (curve - lit)).coerceIn(0.0, 1.0) * 255).roundToInt()
+            val lit: Double = (value / 255.0 * gain).coerceAtMost(1.0)
+            (((lit - 0.5) * factor + 0.5).coerceIn(0.0, 1.0) * 255).roundToInt()
         }
     }
 

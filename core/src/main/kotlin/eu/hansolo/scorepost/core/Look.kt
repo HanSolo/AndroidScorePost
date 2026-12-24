@@ -14,7 +14,7 @@ enum class PostKind(val key: String, val defaultTitle: String) {
 }
 
 /** Read access to the stored JSON. Missing values fall back to the iOS defaults. */
-internal class Node(private val json: JsonObject?) {
+internal class Node(val json: JsonObject?) {
     private fun primitive(key: String): JsonPrimitive? = (json?.get(key) as? JsonPrimitive)?.takeUnless { it is JsonNull }
     fun string(key: String): String? = primitive(key)?.takeIf { it.isString }?.content
     fun bool(key: String): Boolean? = primitive(key)?.booleanOrNull

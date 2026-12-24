@@ -46,12 +46,10 @@ class PostComposerTest {
     }
 
     @Test
-    fun photoCoversTheCanvasAndCannotBeDraggedAway() {
-        val start = PhotoTransform()
-        val frame: Box = start.changed(1.0, 5000.0, 5000.0, 2000, 3000, CanvasFormat.PORTRAIT_4X5)
+    fun aLargePhotoCanBeDraggedUntilAnEdgeReachesTheMiddle() {
+        val frame: Box = PhotoTransform().changed(1.0, 5000.0, 5000.0, 2000, 3000, CanvasFormat.PORTRAIT_4X5)
             .frame(2000, 3000, CanvasFormat.PORTRAIT_4X5)
-        assertEquals(0.0, frame.x, 0.001)
-        assertEquals(0.0, frame.y, 0.001)
-        assertEquals(1080.0, frame.width, 0.001)
+        assertEquals(540.0, frame.x, 0.001)
+        assertEquals(675.0, frame.y, 0.001)
     }
 }

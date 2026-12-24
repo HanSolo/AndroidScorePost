@@ -84,8 +84,12 @@ data class PhotoTransform(val scale: Double = 1.0, val centerX: Double = 0.5, va
             .clamped(photoWidth, photoHeight, format)
     }
 
+    /**
+     * [half] is half the canvas as a fraction of the photo. A photo bigger than the canvas can be moved until one of
+     * its edges reaches the middle of the canvas, a smaller one stays completely inside.
+     */
     private fun limit(value: Double, half: Double): Double =
-        if (half <= 0.5) min(max(value, half), 1 - half) else min(max(value, 1 - half), half)
+        if (half <= 0.5) min(max(value, 0.0), 1.0) else min(max(value, 1 - half), half)
 
     companion object {
         const val MIN_SCALE: Double = 0.25

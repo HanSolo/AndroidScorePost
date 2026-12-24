@@ -1,8 +1,5 @@
 package eu.hansolo.scorepost
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Color
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,7 +27,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -63,14 +59,10 @@ import eu.hansolo.scorepost.core.setItemValue
 import eu.hansolo.scorepost.core.setLookFlag
 import eu.hansolo.scorepost.core.setLookString
 import eu.hansolo.scorepost.core.setTextString
-import java.io.File
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import kotlin.math.roundToInt
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 
 /** Teams, date, time and address of the next match. */
@@ -230,18 +222,13 @@ private const val FALLBACK_ACCENT: String = "#F26B21"
 @Composable
 fun GameDayDesign(model: LibraryViewModel, library: Library, league: LeagueEntry) {
     val setup: GameDaySettings = gameDaySettings(league)
-    val scope = rememberCoroutineScope()
+    val logoColor: String? = homeLogoColor(model, library, league)
 
     Text("Starting looks (replace the text design below)", style = MaterialTheme.typography.bodySmall)
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         StarterLook.entries.forEach { starter: StarterLook ->
             OutlinedButton(onClick = {
-                val logo: File? = league.teams.find { it.id == league.homeTeam }?.logo
-                    ?.let { library.fileName(it) }?.let { model.logoFile(it) }
-                scope.launch {
-                    val accent: String = withContext(Dispatchers.IO) { logo?.let { accentOf(it) } } ?: FALLBACK_ACCENT
-                    model.edit { it.applyStarterLook(league.id, starter, accent) }
-                }
+                model.edit { it.applyStarterLook(league.id, starter, logoColor ?: FALLBACK_ACCENT) }
             }) { Text(starter.label) }
         }
         TextButton(onClick = { model.edit { it.resetDesign(league.id) } }) { Text("Reset") }
@@ -264,20 +251,14 @@ private fun ItemDesign(model: LibraryViewModel, library: Library, league: League
         ColorSetting("Last word", style.fill2Hex, "Same color") { string("fill2Hex", it) }
         Toggle("Last word as outline only", style.outline2) { flag("outline2", it) }
     }
-    SizeSetting("Size", style.scale, 0.5f..2.0f) { number("scale", it) }
-    SizeSetting("Spacing", style.tracking, 0f..0.4f) { number("tracking", it) }
+    SizeSetting("Size", style.scale, 0.5f..2.0f, 1.0) { number("scale", it) }
+    SizeSetting("Spacing", style.tracking, 0f..0.4f, 0.0) { number("tracking", it) }
     Toggle("Uppercase", style.uppercase) { flag("uppercase", it) }
     Toggle("Shadow", style.shadow) { flag("shadow", it) }
     Toggle("Lines at the sides", style.rules) { flag("rules", it) }
 
-    ColorSetting("Plate", style.plateHex, "No plate") { string("plateHex", it) }
-    if (style.plateHex != null) {
-        ColorSetting("Plate border", style.plateBorderHex, "No border") { string("plateBorderHex", it) }
-        SizeSetting("Opacity", style.plateOpacity, 0.1f..1.0f) { number("plateOpacity", it) }
-        SizeSetting("Slant", style.skew, 0f..0.6f) { number("skew", it) }
-        Toggle("Pill shape", style.pill) { flag("pill", it) }
-        Toggle("Wide plate", style.plateWide) { flag("plateWide", it) }
-    }
+    PlateEditor(style.plateHex, style.plateBorderHex, style.plateOpacity, style.skew, style.pill, style.plateWide,
+                homeLogoColor(model, library, league), ::set)
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) model.importIcon(uri, league.id, item)
@@ -325,33 +306,4 @@ private fun StoredField(id: String, value: String, label: String, onChange: (Str
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
         modifier        = Modifier.fillMaxWidth()
     )
-}
-
-/** The most striking color of a logo: the strongest hue among its saturated pixels. null for black and white logos. */
-private fun accentOf(file: File): String? {
-    val logo: Bitmap = BitmapFactory.decodeFile(file.path) ?: return null
-    val weights = DoubleArray(24)
-    val reds = DoubleArray(24)
-    val greens = DoubleArray(24)
-    val blues = DoubleArray(24)
-    val hsv = FloatArray(3)
-    val step: Int = maxOf(1, maxOf(logo.width, logo.height) / 128)
-    for (y in 0 until logo.height step step) {
-        for (x in 0 until logo.width step step) {
-            val pixel: Int = logo.getPixel(x, y)
-            if (Color.alpha(pixel) < 200) continue
-            Color.colorToHSV(pixel, hsv)
-            if (hsv[1] < 0.45f || hsv[2] < 0.35f) continue
-            val bucket: Int = (hsv[0] / 15).toInt().coerceIn(0, 23)
-            val weight: Double = (hsv[1] * hsv[2]).toDouble()
-            weights[bucket] += weight
-            reds[bucket] += weight * Color.red(pixel)
-            greens[bucket] += weight * Color.green(pixel)
-            blues[bucket] += weight * Color.blue(pixel)
-        }
-    }
-    val best: Int = weights.indices.maxBy { weights[it] }
-    if (weights[best] <= 0.0) return null
-    return "#%02X%02X%02X".format((reds[best] / weights[best]).roundToInt(), (greens[best] / weights[best]).roundToInt(),
-                                  (blues[best] / weights[best]).roundToInt())
 }

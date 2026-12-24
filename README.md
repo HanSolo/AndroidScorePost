@@ -11,6 +11,37 @@ Native Android version of ScorePost. Kotlin, Jetpack Compose, minSdk 29.
 2. Tests: `./gradlew :core:test`
 3. Run `app` on a device.
 
+## What's New (0.19)
+- Overlays and icons can be renamed in the Library: press and hold the entry.
+- The Library remembers which sections are open.
+- Deleting a league also removes the photos kept for it.
+
+## What's New (0.18)
+- Quick and Design mode. Quick shows Photo, Match and Settings, Design adds Layout, Text and, for Game Day, Design.
+  Save sits at the right of the tool bar. The panel has three heights: tap or drag its handle.
+- Arranging happens on Layout and Design: tap an item (again for the one below), drag anywhere to move it, use the
+  arrows for single steps, double tap to reset. Grid with 2.5, 5 or 10 %.
+- The photo can be moved further, up to the middle of the post. Double tap resets it. Game Day keeps a photo per
+  home team.
+- Brightness and contrast now belong to the kind of post, as on iOS, and travel with the package. Values set in
+  0.16 or 0.17 are not taken over.
+- Player of the Match: own color per part, a box behind the title. "From logo" colors. "Reset all text settings".
+- Library: league icons, move a team, remove a logo, delete overlays, sponsors, fonts and icons by pressing and
+  holding. New About page.
+- Imported overlays: the area for logos and scores is detected.
+- A .scorepost file can be opened from a file manager.
+- Stars of Sony RAW files are read; the file browser has a thumbnail size slider.
+
+## What's New (0.17)
+- Double tap the label of a slider (for example "Brightness 30%") to put it back to its default. Labels of
+  changed sliders are highlighted. The overlay editor has a "Reset area" button for its four sliders.
+- This replaces the reset buttons of 0.16, which gives the sliders more room.
+
+## What's New (0.16)
+- Teams work without a logo: the team name is shown in its place, in up to three rows, and a logo can be added
+  later. Note that ScorePost on iOS does not yet import new teams that have no logo.
+- Every slider has a reset button that puts it back to its default.
+
 ## What's New (0.15)
 - Brightness and contrast sliders on the Photo tab, for photos taken in dim gyms. They change only the current
   photo, are not part of the .scorepost package and start at zero again with a new photo.

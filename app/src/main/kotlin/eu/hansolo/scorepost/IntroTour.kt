@@ -34,11 +34,12 @@ private val PAGES: List<IntroPage> = listOf(
               "Open the Library tab. Create a league, add your teams with their logos and, if you like, your sponsors. " +
               "Already using ScorePost on another device? Just import your .scorepost package."),
     IntroPage("📷", "Choose post and photo",
-              "On the Post tab choose Halftime, Final, Game Day or Player. Then pick a picture with the Photo button, " +
+              "On the Post tab choose Halftime, Final, Game Day or Player. Then pick a picture on the Photo tab, " +
               "or use Files to browse a folder with star ratings and camera RAW files."),
     IntroPage("✏️", "Make it yours",
-              "Enter the details under Match and adjust the look under Photo, Layout and Design. " +
-              "Switch on Move to drag logos and texts where you want them."),
+              "Quick mode is all you need during a game. Design mode adds Layout, Text and, for Game Day, Design. " +
+              "On Layout or Design tap a logo or text, then drag it where you want it. " +
+              "Double tap a slider's name to reset it."),
     IntroPage("💾", "Save and share",
               "Save stores the image in Pictures/ScorePost. ScorePost never posts anything itself: " +
               "you share the image from your social media app.")

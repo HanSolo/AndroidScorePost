@@ -27,9 +27,4 @@ class ExportTest {
         assertThrows(IllegalStateException::class.java) { library.toPackage({ null }) }
     }
 
-    @Test
-    fun teamsWithoutLogoAreNamed() {
-        val library: Library = Library.empty().addLeague("L", "Test").putTeam("L", "T", "Ducks", "Town", null)
-        assertEquals(listOf("Ducks (Test)"), library.teamsWithoutLogo())
-    }
 }

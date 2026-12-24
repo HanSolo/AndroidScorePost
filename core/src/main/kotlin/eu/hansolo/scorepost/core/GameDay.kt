@@ -29,6 +29,10 @@ data class ItemStyle(
     val rules          : Boolean = false,
     val scale          : Double  = 1.0
 ) {
+    /** Plain texts keep the simple drawing (needsStyledRendering on iOS). */
+    val needsStyledDrawing: Boolean
+        get() = plateHex != null || tracking > 0.001 || shadow || icon.isNotEmpty() || rules || fill2Hex != null || outline2
+
     companion object {
         internal fun of(json: JsonObject?): ItemStyle {
             val n = Node(json)
@@ -316,10 +320,22 @@ internal object GameDayComposer {
                                         emptyList(), 0.0, endAlpha = 0.40 * dim))
         }
 
+        val standIns: Map<SlotKind, FittedName> = TeamName.standIns(slots, home, away, library, font, measurer)
+
+        fun logoOrName(slot: Slot, team: TeamEntry?) {
+            library.fileName(team?.logo)?.let { items.add(DrawItem.Picture(slot.box, it)) }
+            standIns[slot.kind]?.let { name: FittedName ->
+                name.rows.forEachIndexed { index: Int, row: String ->
+                    items.add(DrawItem.Label(name.boxes[index], row, font, name.size, fill, stroke,
+                                             name.size * TeamName.STROKE / 2, false))
+                }
+            }
+        }
+
         for (slot in slots) {
             when (slot.kind) {
-                SlotKind.HOME_LOGO -> library.fileName(home?.logo)?.let { items.add(DrawItem.Picture(slot.box, it)) }
-                SlotKind.AWAY_LOGO -> library.fileName(away?.logo)?.let { items.add(DrawItem.Picture(slot.box, it)) }
+                SlotKind.HOME_LOGO -> logoOrName(slot, home)
+                SlotKind.AWAY_LOGO -> logoOrName(slot, away)
                 SlotKind.SPONSOR   -> sponsor?.let { items.add(DrawItem.Picture(slot.box, it)) }
                 else               -> {
                     val style: ItemStyle = setup.style(itemKey(slot.kind)!!)
@@ -347,10 +363,12 @@ internal object GameDayComposer {
         val movables: List<Movable> = groups.map { (name, indices) ->
             Movable(name, name in blocks, union(indices.map { bases[it] }), union(indices.map { slots[it].box }))
         }.filter { movable ->
-            !(movable.name.startsWith("homeLogo") && home?.logo == null) && !(movable.name.startsWith("awayLogo") && away?.logo == null)
+            !(movable.name.startsWith("homeLogo") && home?.logo == null && SlotKind.HOME_LOGO !in standIns) &&
+                !(movable.name.startsWith("awayLogo") && away?.logo == null && SlotKind.AWAY_LOGO !in standIns)
         }
         return Post(format, items, slots, look.bool("photoMono") == true, look.string("photoTintHex"),
-                    look.double("photoTintAmount") ?: 0.6, movables)
+                    look.double("photoTintAmount") ?: 0.6, movables,
+                    look.double("photoBrightness") ?: 0.0, look.double("photoContrast") ?: 0.0)
     }
 
     private fun union(boxes: List<Box>): Box {
@@ -359,10 +377,10 @@ internal object GameDayComposer {
         return Box(x, y, boxes.maxOf { it.right } - x, boxes.maxOf { it.bottom } - y)
     }
 
-    private class TextLook(val font: String, val fill: String, val stroke: String?, val hollow: Boolean, val item: ItemStyle)
+    internal class TextLook(val font: String, val fill: String, val stroke: String?, val hollow: Boolean, val item: ItemStyle)
 
     /** One line with its plate, icon, side lines and two-colored last word, shrunk to fit [box]. */
-    private fun styled(library: Library, string: String, box: Box, wanted: Double, look: TextLook,
+    internal fun styled(library: Library, string: String, box: Box, wanted: Double, look: TextLook,
                        measurer: TextMeasurer): List<DrawItem> {
         val item: ItemStyle = look.item
         val words: List<String> = string.split(" ").filter { it.isNotEmpty() }

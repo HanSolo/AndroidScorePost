@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.material3.Slider
 import android.provider.DocumentsContract
 import android.util.LruCache
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -69,6 +71,7 @@ fun PhotoBrowser(onPick: (Uri, String) -> Unit, onClose: () -> Unit) {
     // The way from the chosen folder to the one shown: document id and name
     var path: List<Pair<String, String>> by remember { mutableStateOf(emptyList()) }
     var minimum: Int by remember { mutableStateOf(preferences.getInt("stars", 0)) }
+    var thumbSize: Float by remember { mutableFloatStateOf(preferences.getFloat("thumbSize", 120f)) }
 
     val chooser = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) {
@@ -112,7 +115,9 @@ fun PhotoBrowser(onPick: (Uri, String) -> Unit, onClose: () -> Unit) {
                         FilterChip(selected = minimum == stars, onClick = {
                             minimum = stars
                             preferences.edit().putInt("stars", stars).apply()
-                        }, label = { Text(if (stars == 0) "All" else "$stars★" + if (stars < 5) "+" else "") })
+                        }, label = {
+                            Text(when (stars) { 0 -> "All"; 1 -> "Rated"; 5 -> "5★"; else -> "$stars★+" })
+                        })
                     }
                 }
                 val note: String? = when {
@@ -125,16 +130,21 @@ fun PhotoBrowser(onPick: (Uri, String) -> Unit, onClose: () -> Unit) {
                     else                                 -> null
                 }
                 note?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                LazyVerticalGrid(GridCells.Adaptive(110.dp), Modifier.weight(1f),
+                LazyVerticalGrid(GridCells.Adaptive(thumbSize.dp), Modifier.weight(1f),
                                  horizontalArrangement = Arrangement.spacedBy(4.dp),
                                  verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     items(shown, key = { it.id }, span = { GridItemSpan(if (it.folder) maxLineSpan else 1) }) { entry: Entry ->
                         if (entry.folder) {
                             TextButton(onClick = { path = path + (entry.id to entry.name) }) { Text("📁 ${entry.name}") }
                         } else {
-                            Cell(resolver, entry, ratings[entry.id] ?: 0) { onPick(entry.uri, entry.name) }
+                            Cell(resolver, entry, ratings[entry.id] ?: 0, if (thumbSize > 170f) 1000 else 500) { onPick(entry.uri, entry.name) }
                         }
                     }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Size", style = MaterialTheme.typography.bodySmall)
+                    Slider(value = thumbSize, onValueChange = { thumbSize = it }, valueRange = 80f..380f, modifier = Modifier.weight(1f),
+                           onValueChangeFinished = { preferences.edit().putFloat("thumbSize", thumbSize).apply() })
                 }
             }
         }
@@ -142,12 +152,12 @@ fun PhotoBrowser(onPick: (Uri, String) -> Unit, onClose: () -> Unit) {
 }
 
 @Composable
-private fun Cell(resolver: ContentResolver, entry: Entry, stars: Int, onClick: () -> Unit) {
-    val key = "${entry.uri}.${entry.modified}"
+private fun Cell(resolver: ContentResolver, entry: Entry, stars: Int, pixels: Int, onClick: () -> Unit) {
+    val key = "${entry.uri}.${entry.modified}.$pixels"
     val picture: Bitmap? by produceState<Bitmap?>(thumbnails.get(key), key) {
         if (value == null) {
             value = withContext(decoding) {
-                runCatching { PhotoFiles.thumbnail(resolver, entry, 360) }.getOrNull()?.also { thumbnails.put(key, it) }
+                runCatching { PhotoFiles.thumbnail(resolver, entry, pixels) }.getOrNull()?.also { thumbnails.put(key, it) }
             }
         }
     }

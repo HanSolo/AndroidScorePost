@@ -1,7 +1,14 @@
 package eu.hansolo.scorepost
 
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.gestures.detectTapGestures
 import android.graphics.Color.parseColor
 import android.net.Uri
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -29,29 +36,29 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import eu.hansolo.scorepost.core.LeagueEntry
 import eu.hansolo.scorepost.core.Library
-import eu.hansolo.scorepost.core.LogoSize
 import eu.hansolo.scorepost.core.LookValues
+import eu.hansolo.scorepost.core.resetTextSettings
 import eu.hansolo.scorepost.core.PostKind
 import eu.hansolo.scorepost.core.lookValues
-import eu.hansolo.scorepost.core.setLookFlag
-import eu.hansolo.scorepost.core.setLookNumber
-import eu.hansolo.scorepost.core.setLookString
 import eu.hansolo.scorepost.core.setTextFlag
 import eu.hansolo.scorepost.core.setTextNumber
 import eu.hansolo.scorepost.core.setTextString
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private const val DEFAULT: String = "default"
@@ -63,16 +70,15 @@ private val SWATCHES: List<String> = listOf(
     "#8B0000", "#0057B8", "#0B1F4B", "#00A3E0", "#00843D"
 )
 
-/** Fonts, colors, sizes, logos and sponsors of one kind of post. */
+/** Fonts, colors, outline and sizes of the texts of one kind of post. */
 @Composable
-fun DesignPanel(model: LibraryViewModel, library: Library, league: LeagueEntry, kind: PostKind) {
+fun TextPanel(model: LibraryViewModel, library: Library, league: LeagueEntry, kind: PostKind) {
     val look: LookValues = lookValues(league, kind)
     val text: LookValues = look.text
 
     fun textString(key: String, value: String?) = model.edit { it.setTextString(league.id, kind, key, value) }
     fun textFlag(key: String, value: Boolean) = model.edit { it.setTextFlag(league.id, kind, key, value) }
     fun textNumber(key: String, value: Double) = model.edit { it.setTextNumber(league.id, kind, key, value) }
-    fun lookFlag(key: String, value: Boolean) = model.edit { it.setLookFlag(league.id, kind, key, value) }
 
     // Fonts
     val assets = LocalContext.current.assets
@@ -135,52 +141,19 @@ fun DesignPanel(model: LibraryViewModel, library: Library, league: LeagueEntry, 
     }
 
     // Sizes
-    SizeSetting("Title size", text.number("textScale") ?: 1.0, 0.4f..2.5f) { textNumber("textScale", it) }
-    if (gameDay) {
-        SizeSetting("Date size", text.number("dateScale") ?: 1.0, 0.5f..2.0f) { textNumber("dateScale", it) }
-        SizeSetting("Address size", text.number("addressScale") ?: 1.0, 0.5f..2.0f) { textNumber("addressScale", it) }
-        SizeSetting("VS size", text.number("vsScale") ?: 1.0, 0.5f..2.0f) { textNumber("vsScale", it) }
-        GameDayDesign(model, library, league)
-    } else if (playerPost) {
-        PlayerDesign(model, league, names)
-    } else {
-        SizeSetting("Score size", text.number("scoreScale") ?: 1.0, 0.4f..2.0f) { textNumber("scoreScale", it) }
-
-        // Logos and the line between the scores
-        val showLogos: Boolean = look.flag("showLogos") ?: true
-        Toggle("Team logos", showLogos) { lookFlag("showLogos", it) }
-        if (showLogos) {
-            val size: LogoSize = LogoSize.entries.find { it.name.lowercase() == look.string("logoSize") } ?: LogoSize.MEDIUM
-            Setting("Logo size") {
-                Choice(size.name.lowercase().replaceFirstChar { it.uppercase() },
-                       LogoSize.entries.map { it.name.lowercase() to it.name.lowercase().replaceFirstChar { c -> c.uppercase() } }) { id: String ->
-                    model.edit { it.setLookString(league.id, kind, "logoSize", id) }
-                }
-            }
-            Toggle("Logos above scores (horizontal)", look.flag("logosAbove") == true) { lookFlag("logosAbove", it) }
+    key(league.id, kind) {
+        SizeSetting("Title size", text.number("textScale") ?: 1.0, 0.3f..2.5f, 1.0) { textNumber("textScale", it) }
+        if (gameDay) {
+            SizeSetting("Date size", text.number("dateScale") ?: 1.0, 0.3f..2.5f, 1.0) { textNumber("dateScale", it) }
+            SizeSetting("Address size", text.number("addressScale") ?: 1.0, 0.3f..2.5f, 1.0) { textNumber("addressScale", it) }
+            SizeSetting("VS size", text.number("vsScale") ?: 1.0, 0.3f..2.5f, 1.0) { textNumber("vsScale", it) }
+        } else if (playerPost) {
+            PlayerDesign(model, library, league, names)
+        } else {
+            SizeSetting("Score size", text.number("scoreScale") ?: 1.0, 0.5f..1.0f, 1.0) { textNumber("scoreScale", it) }
         }
-        Toggle("Line between scores", look.flag("separator") ?: (kind == PostKind.FINAL)) { lookFlag("separator", it) }
     }
-
-    // Sponsors
-    val sponsorOptions: List<Pair<String, String>> =
-        listOf(DEFAULT to "None") + library.manifest.sponsors.sortedBy { it.name.lowercase() }.map { it.id to it.name }
-    listOfNotNull(Triple("Sponsor", "sponsorID", "sponsorScale"),
-                  Triple("2nd sponsor", "sponsor2ID", "sponsor2Scale").takeIf { !gameDay })
-        .forEach { (label: String, idKey: String, scaleKey: String) ->
-            val id: String? = look.string(idKey)?.uppercase()
-            val name: String? = library.manifest.sponsors.find { it.id == id }?.name
-            Setting(label) {
-                Choice(name ?: "None", sponsorOptions) { chosen: String ->
-                    model.edit { it.setLookString(league.id, kind, idKey, chosen.takeIf { value -> value != DEFAULT }) }
-                }
-            }
-            if (name != null) {
-                SizeSetting("$label size", look.number(scaleKey) ?: 0.22, 0.08f..0.5f) { value: Double ->
-                    model.edit { it.setLookNumber(league.id, kind, scaleKey, value) }
-                }
-            }
-        }
+    TextButton(onClick = { model.edit { it.resetTextSettings(league.id, kind) } }) { Text("Reset all text settings") }
 }
 
 @Composable
@@ -188,6 +161,28 @@ internal fun Setting(label: String, content: @Composable () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(label, Modifier.width(110.dp), style = MaterialTheme.typography.bodyMedium)
         content()
+    }
+}
+
+/**
+ * The label of a slider: a double tap puts the slider back to its default. It is highlighted while the value is
+ * not the default. Screen readers get the reset as an action of its own.
+ */
+@Composable
+internal fun ResetLabel(text: String, changed: Boolean, onReset: () -> Unit) {
+    val haptic = LocalHapticFeedback.current
+    val reset: State<() -> Unit> = rememberUpdatedState {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        onReset()
+    }
+    Box(Modifier.width(110.dp).heightIn(min = 48.dp)
+            .pointerInput(Unit) { detectTapGestures(onDoubleTap = { reset.value() }) }
+            .semantics(mergeDescendants = true) {
+                customActions = listOf(CustomAccessibilityAction("Reset to default") { reset.value(); true })
+            },
+        contentAlignment = Alignment.CenterStart) {
+        Text(text, style = MaterialTheme.typography.bodyMedium,
+             color = if (changed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
     }
 }
 
@@ -205,14 +200,20 @@ internal fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit
  * The percentage shows the stored value.
  */
 @Composable
-internal fun SizeSetting(label: String, value: Double, range: ClosedFloatingPointRange<Float>, onChange: (Double) -> Unit) {
+internal fun SizeSetting(label: String, value: Double, range: ClosedFloatingPointRange<Float>, default: Double,
+                         changed: Boolean = abs(value - default) > 0.001, onReset: (() -> Unit)? = null,
+                         onChange: (Double) -> Unit) {
     val stored: Float = value.toFloat().coerceIn(range.start, range.endInclusive)
     val position: MutableFloatState = remember { mutableFloatStateOf(stored) }
     val save: State<(Double) -> Unit> = rememberUpdatedState(onChange)
     LaunchedEffect(stored) { position.floatValue = stored }
-    Setting("$label ${(value * 100).roundToInt()}%") {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ResetLabel("$label ${(value * 100).roundToInt()}%", changed) {
+            position.floatValue = default.toFloat()
+            if (onReset != null) onReset() else save.value(default)
+        }
         Slider(value = position.floatValue, onValueChange = { position.floatValue = it }, valueRange = range,
-               onValueChangeFinished = { save.value(position.floatValue.toDouble()) })
+               modifier = Modifier.weight(1f), onValueChangeFinished = { save.value(position.floatValue.toDouble()) })
     }
 }
 

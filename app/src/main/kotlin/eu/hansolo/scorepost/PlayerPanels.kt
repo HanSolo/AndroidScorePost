@@ -18,6 +18,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import eu.hansolo.scorepost.core.LeagueEntry
+import eu.hansolo.scorepost.core.Library
+import eu.hansolo.scorepost.core.setPlayerTitleItem
 import eu.hansolo.scorepost.core.LookValues
 import eu.hansolo.scorepost.core.PlayerInfo
 import eu.hansolo.scorepost.core.PostKind
@@ -69,12 +71,13 @@ private val PARTS: List<Pair<String, String>> = listOf(
 
 private const val SHARED: String = "shared"
 
-/** Own font, size and outline of each part, and how visible the big number is; part of the Design panel. */
+/** Own font, color, size and outline of each part, the box behind the title and how visible the big number is. */
 @Composable
-fun PlayerDesign(model: LibraryViewModel, league: LeagueEntry, fonts: List<String>) {
+fun PlayerDesign(model: LibraryViewModel, library: Library, league: LeagueEntry, fonts: List<String>) {
     val text: LookValues = lookValues(league, PostKind.PLAYER).text
+    val logoColor: String? = homeLogoColor(model, library, league)
 
-    SizeSetting("Number visibility", text.number("numberOpacity") ?: 0.3, 0.05f..1.0f) { value: Double ->
+    SizeSetting("Number visibility", text.number("numberOpacity") ?: 0.3, 0.05f..1.0f, 0.3) { value: Double ->
         model.edit { it.setTextNumber(league.id, PostKind.PLAYER, "numberOpacity", value) }
     }
 
@@ -93,6 +96,8 @@ fun PlayerDesign(model: LibraryViewModel, league: LeagueEntry, fonts: List<Strin
                 set("fontName", if (id == SHARED) null else JsonPrimitive(id))
             }
         }
+        ColorSetting("Color", own.string("fillHex"), "Shared color") { set("fillHex", it?.let { hex -> JsonPrimitive(hex) }) }
+
         // The title is sized by "Title size" above
         if (part != "title") {
             val shared: Double = when (part) {
@@ -101,12 +106,24 @@ fun PlayerDesign(model: LibraryViewModel, league: LeagueEntry, fonts: List<Strin
                 "first", "last" -> text.number("nameScale")
                 else            -> null
             } ?: 1.0
-            SizeSetting("Size", own.number("scale") ?: shared, 0.3f..2.0f) { value: Double ->
+            val range: ClosedFloatingPointRange<Float> = when (part) {
+                "number", "value" -> 0.3f..1.0f
+                else              -> 0.3f..1.5f
+            }
+            SizeSetting("Size", own.number("scale") ?: shared, range, shared,
+                        changed = own.number("scale") != null, onReset = { set("scale", null) }) { value: Double ->
                 set("scale", JsonPrimitive((value * 100).roundToInt() / 100.0))
             }
         }
         Toggle("Outline only", own.flag("outlined") ?: (text.flag("textOutlined") == true)) { value: Boolean ->
             set("outlined", JsonPrimitive(value))
+        }
+        if (part == "title") {
+            val box: LookValues = text.titleItem
+            PlateEditor(box.string("plateHex"), box.string("plateBorderHex"), box.number("plateOpacity") ?: 1.0,
+                        box.number("skew") ?: 0.0, box.flag("pill") == true, box.flag("plateWide") == true, logoColor) { field, value ->
+                model.edit { it.setPlayerTitleItem(league.id, field, value) }
+            }
         }
     }
 }

@@ -150,3 +150,54 @@ fun Library.resetOffsets(leagueId: String, kind: PostKind, format: CanvasFormat)
     if (kind == PostKind.GAME_DAY) editSetup(leagueId) { setup ->
         setup["offsets"] = JsonObject((setup["offsets"] as? JsonObject).orEmpty().filterKeys { !it.startsWith("${format.key}|") })
     } else changeOffsets(leagueId) { all -> JsonObject(all.filterKeys { !it.startsWith(prefix(kind, format)) }) }
+
+/** The item a tap selects: the smallest under the finger, and with every further tap on the same spot the next one. */
+fun Post.tappedMovable(x: Double, y: Double, reach: Double, selected: String?): Movable? {
+    val under: List<Movable> = movables.filter { it.distance(x, y) <= reach }
+        .sortedWith(compareBy<Movable>({ it.distance(x, y) }, { it.box.width * it.box.height }))
+    if (under.isEmpty()) return null
+    val at: Int = under.indexOfFirst { it.name == selected }
+    return under[(at + 1) % under.size]
+}
+
+/** One arrow press: [dx] and [dy] are -1, 0 or 1; a step is one grid cell, without grid half a percent of the width. */
+fun Movable.nudged(current: Offset, dx: Int, dy: Int, format: CanvasFormat, gridStep: Double?): Offset {
+    val step: Double = gridStep ?: 0.005
+    val wanted = Offset(current.dx + dx * step, current.dy + dy * step * format.width / format.height)
+    // No other items and no grid: only the limits of the canvas apply, and the middle must not catch the item
+    val w: Double = format.width.toDouble()
+    val h: Double = format.height.toDouble()
+    fun limit(value: Double, start: Double, size: Double, margin: Double): Double {
+        val low: Double = if (block) -start else margin - (start + size / 2)
+        val high: Double = if (block) 1 - (start + size) else 1 - margin - (start + size / 2)
+        return min(max(value, low), high)
+    }
+    return Offset(limit(wanted.dx, base.x / w, base.width / w, 0.05), limit(wanted.dy, base.y / h, base.height / h, 0.03))
+}
+
+/** The name shown for a movable item; [name] is the iOS key. */
+fun movableLabel(name: String): String {
+    val key: String = name.substringBefore('|')
+    return when (key) {
+        "title"     -> "Title"
+        "dateTime"  -> "Date"
+        "time"      -> "Time"
+        "address"   -> "Address"
+        "logoGroup", "logoGroupV" -> "Logos"
+        "sponsor"   -> "Sponsor"
+        "sponsor2"  -> "2nd sponsor"
+        "text1"     -> "Header"
+        "text2"     -> "Subtitle"
+        "text3"     -> "Extra line"
+        "text4"     -> "Footer"
+        "homeLogo"  -> "Home logo"
+        "awayLogo"  -> "Away logo"
+        "homeScore" -> "Home score"
+        "awayScore" -> "Away score"
+        "divider"   -> "Divider"
+        "firstName" -> "First name"
+        "lastName"  -> "Last name"
+        "number"    -> "Number"
+        else        -> if (key.startsWith("stat")) "Stat ${key.removePrefix("stat")}" else key
+    }
+}

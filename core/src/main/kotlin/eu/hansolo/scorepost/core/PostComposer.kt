@@ -34,7 +34,9 @@ data class SponsorImage(val file: String, val aspect: Double)
 
 class Post(val format: CanvasFormat, val items: List<DrawItem>, val slots: List<Slot>,
            val photoMono: Boolean, val tintColor: String?, val tintAmount: Double,
-           val movables: List<Movable> = emptyList())
+           val movables: List<Movable> = emptyList(),
+           /** -1 to 1, applied to the photo itself, not to the blurred copy behind it. */
+           val brightness: Double = 0.0, val contrast: Double = 0.0)
 
 data class PostRequest(
     val library   : Library,
@@ -50,7 +52,7 @@ data class PostRequest(
 
 /** Port of EditorProject.variant and CanvasView for halftime, final and player; Game Day is in GameDayComposer. */
 object PostComposer {
-    private const val OUTLINE      = 0.035
+    internal const val OUTLINE     = 0.035
     private const val BOX_FONT     = 0.60
     private const val BOX_WIDTH    = 0.72
     private const val BOX_PADDING  = 0.50
@@ -235,10 +237,28 @@ object PostComposer {
 
         fun teamLogo(id: String?): String? = league.teams.find { it.id == id }?.let { library.fileName(it.logo) }
 
+        val names: Map<SlotKind, FittedName> = TeamName.standIns(
+            slots, league.teams.find { it.id == league.homeTeam }, league.teams.find { it.id == league.awayTeam },
+            library, textFont, measurer)
+
+        fun logoOrName(slot: Slot, team: String?) {
+            teamLogo(team)?.let { items.add(DrawItem.Picture(slot.box, it)) }
+            names[slot.kind]?.let { name: FittedName ->
+                name.rows.forEachIndexed { index: Int, row: String ->
+                    items.add(DrawItem.Label(name.boxes[index], row, textFont, name.size, fill, stroke,
+                                             name.size * TeamName.STROKE / 2, false))
+                }
+            }
+        }
+
+        /* The player post can give each part its own color */
+        fun ink(slot: SlotKind): String = (if (player != null) part(slot).string("fillHex") else null) ?: fill
+        val titleItem: ItemStyle = ItemStyle.of(text.child("titleItem").json)
+
         for (slot in slots) {
             when (slot.kind) {
-                SlotKind.HOME_LOGO -> teamLogo(league.homeTeam)?.let { items.add(DrawItem.Picture(slot.box, it)) }
-                SlotKind.AWAY_LOGO -> teamLogo(league.awayTeam)?.let { items.add(DrawItem.Picture(slot.box, it)) }
+                SlotKind.HOME_LOGO -> logoOrName(slot, league.homeTeam)
+                SlotKind.AWAY_LOGO -> logoOrName(slot, league.awayTeam)
                 SlotKind.SPONSOR -> first?.let { items.add(DrawItem.Picture(slot.box, it.second)) }
                 SlotKind.SPONSOR2 -> second?.let { items.add(DrawItem.Picture(slot.box, it.second)) }
                 SlotKind.SEPARATOR -> items.add(DrawItem.Fill(slot.box, fill))
@@ -261,9 +281,19 @@ object PostComposer {
                 SlotKind.TITLE, SlotKind.VERSUS -> {
                     val value: String = if (slot.kind == SlotKind.VERSUS) "vs" else look.string("title") ?: kind.defaultTitle
                     val font: String = if (player != null) fontOf(slot.kind) else textFont
-                    val size: Double = shrunk(value, font, slot.box.height * slot.fontScale, slot.box.width)
-                    items.add(DrawItem.Label(slot.box, value, font, size, fill, if (slot.outlined) stroke else null,
-                                             size * OUTLINE, isHollow(slot.kind)))
+                    val color: String = ink(slot.kind)
+                    val outlineColor: String? = if (slot.outlined) stroke else null
+                    if (player != null && slot.kind == SlotKind.TITLE && titleItem.needsStyledDrawing) {
+                        val shown: String = if (titleItem.uppercase) value.uppercase() else value
+                        items.addAll(GameDayComposer.styled(library, shown, slot.box, slot.box.height * slot.fontScale,
+                            GameDayComposer.TextLook(font, color, outlineColor, isHollow(slot.kind), titleItem), measurer))
+                    } else {
+                        val size: Double = shrunk(value, font, slot.box.height * slot.fontScale, slot.box.width)
+                        val shown: String = if (player != null && titleItem.uppercase && slot.kind == SlotKind.TITLE)
+                            value.uppercase() else value
+                        items.add(DrawItem.Label(slot.box, shown, font, size, color, outlineColor,
+                                                 size * OUTLINE, isHollow(slot.kind)))
+                    }
                 }
                 SlotKind.FIRST_NAME, SlotKind.LAST_NAME, SlotKind.NUMBER, in PlayerLayout.values, in PlayerLayout.labels -> {
                     val value: String = string(slot.kind)
@@ -276,7 +306,7 @@ object PostComposer {
                     }
                     val size: Double = shrunk(value, font, wanted, slot.box.width)
                     items.add(DrawItem.Label(
-                        slot.box, value, font, size, fill, if (slot.outlined) stroke else null, size * OUTLINE,
+                        slot.box, value, font, size, ink(slot.kind), if (slot.outlined) stroke else null, size * OUTLINE,
                         isHollow(slot.kind),
                         alpha = if (slot.kind == SlotKind.NUMBER) text.double("numberOpacity") ?: 0.3 else 1.0
                     ))
@@ -291,7 +321,8 @@ object PostComposer {
             Movable(name, block, union(indices.map { bases[it] }), union(indices.map { slots[it].box }))
         }.filter { movable -> isVisible(movable.name, league) }
         return Post(format, items, slots, look.bool("photoMono") == true, look.string("photoTintHex"),
-                    look.double("photoTintAmount") ?: 0.6, movables)
+                    look.double("photoTintAmount") ?: 0.6, movables,
+                    look.double("photoBrightness") ?: 0.0, look.double("photoContrast") ?: 0.0)
     }
 
     /** The key of iOS for the own settings of a part of the player post. */
@@ -311,14 +342,14 @@ object PostComposer {
         return Box(x, y, boxes.maxOf { it.right } - x, boxes.maxOf { it.bottom } - y)
     }
 
-    /** A logo slot without a chosen logo draws nothing, so there is nothing to grab. */
+    /** A logo slot without a chosen team draws nothing, so there is nothing to grab. */
     private fun isVisible(name: String, league: LeagueEntry): Boolean {
         val team: String? = when {
             name.startsWith("homeLogo") -> league.homeTeam
             name.startsWith("awayLogo") -> league.awayTeam
             else                        -> return true
         }
-        return league.teams.find { it.id == team }?.logo != null
+        return league.teams.any { it.id == team }
     }
 
     private fun limit(value: Double, low: Double, high: Double): Double = min(max(value, low), high)

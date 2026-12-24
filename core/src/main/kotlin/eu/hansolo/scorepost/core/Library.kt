@@ -43,10 +43,6 @@ data class Library(val manifest: Manifest, val files: List<String>) {
         return ScorePostPackage(library.manifest.copy(created = created), blobs)
     }
 
-    /** iOS does not add a new team that has no logo. */
-    fun teamsWithoutLogo(): List<String> =
-        manifest.leagues.flatMap { league -> league.teams.filter { it.logo == null }.map { "${it.name} (${league.name})" } }
-
     // ---------------------------------------------------------------- editing
 
     fun addLeague(id: String, name: String): Library {
@@ -71,6 +67,35 @@ data class Library(val manifest: Manifest, val files: List<String>) {
             league.copy(teams = if (old == null) league.teams + team else league.teams.map { if (it.id == teamId) team else it })
         }.compact()
     }
+
+    fun removeLogo(leagueId: String, teamId: String): Library = changeLeague(leagueId) { league ->
+        league.copy(teams = league.teams.map { if (it.id == teamId) it.copy(logo = null) else it })
+    }.compact()
+
+    /** The team changes the league; the old league forgets it as home or away team. */
+    fun moveTeam(fromId: String, toId: String, teamId: String): Library {
+        val team: TeamEntry = manifest.leagues.find { it.id == fromId }?.teams?.find { it.id == teamId } ?: return this
+        if (fromId == toId || manifest.leagues.none { it.id == toId }) return this
+        return changeLeague(fromId) { league ->
+            league.copy(teams = league.teams.filterNot { it.id == teamId },
+                        homeTeam = league.homeTeam?.takeIf { it != teamId },
+                        awayTeam = league.awayTeam?.takeIf { it != teamId })
+        }.changeLeague(toId) { it.copy(teams = it.teams + team) }
+    }
+
+    /** [iconFile] is the name of a newly stored icon, null removes it. */
+    fun setLeagueIcon(leagueId: String, iconFile: String?): Library {
+        val index: Int? = iconFile?.let { files.size }
+        val withFile: Library = if (iconFile == null) this else copy(files = files + iconFile)
+        return withFile.changeLeague(leagueId) { it.copy(icon = index) }.compact()
+    }
+
+    fun renameIcon(id: String, name: String): Library =
+        copy(manifest = manifest.copy(icons = manifest.icons?.map { if (it.id == id) it.copy(name = name) else it }))
+
+    /** Texts that used the font fall back to the system font. */
+    fun deleteFont(fileName: String): Library =
+        copy(manifest = manifest.copy(fonts = manifest.fonts.filterNot { it.fileName == fileName })).compact()
 
     fun deleteTeam(leagueId: String, teamId: String): Library =
         changeLeague(leagueId) { league -> league.copy(teams = league.teams.filterNot { it.id == teamId }) }.compact()

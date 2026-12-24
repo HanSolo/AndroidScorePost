@@ -2,19 +2,34 @@ package eu.hansolo.scorepost
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import eu.hansolo.scorepost.core.Box
 import eu.hansolo.scorepost.core.CanvasFormat
 import eu.hansolo.scorepost.core.LeagueEntry
 import eu.hansolo.scorepost.core.Library
@@ -22,61 +37,92 @@ import eu.hansolo.scorepost.core.Movable
 import eu.hansolo.scorepost.core.Offset
 import eu.hansolo.scorepost.core.Snapped
 import eu.hansolo.scorepost.core.Snapping
-import eu.hansolo.scorepost.core.movableAt
+import eu.hansolo.scorepost.core.movableLabel
+import eu.hansolo.scorepost.core.nudged
 import eu.hansolo.scorepost.core.offset
+import eu.hansolo.scorepost.core.resetOffsets
 import eu.hansolo.scorepost.core.setOffset
-
-private const val GRID_STEP: Double = 0.05
+import eu.hansolo.scorepost.core.tappedMovable
+import kotlin.math.abs
+import androidx.compose.ui.geometry.Offset as Point
+import androidx.compose.ui.geometry.Size as Extent
 
 /** A drag in progress: the item and where it is right now. */
 private data class Drag(val item: Movable, val snapped: Snapped, val scene: Scene, val down: Boolean)
 
-/** The preview while arranging: dragging moves the item under the finger, the photo stays where it is. */
+private val FRAME: Color = Color(0xFFFF9500)
+
+/**
+ * The preview while arranging. A tap picks an item (again for the one below it), dragging anywhere moves the picked
+ * one, a double tap puts it back, or everything if nothing is picked. The photo stays where it is.
+ */
 @Composable
-fun MovePreview(scene: Scene, inputs: Inputs, target: Target, grid: Boolean, safeZone: Boolean, model: LibraryViewModel,
-                content: Library, league: LeagueEntry, editor: EditorViewModel) {
+fun MovePreview(scene: Scene, inputs: Inputs, target: Target, model: LibraryViewModel, content: Library,
+                league: LeagueEntry, editor: EditorViewModel) {
     val format: CanvasFormat = scene.post.format
+    val grid: Boolean = editor.grid
+    val step: Double = editor.gridStep
+    val safeZone: Boolean = editor.safeZone
+    val haptic = LocalHapticFeedback.current
     // Starts over as soon as the stored position has arrived in a new scene
     val drag: MutableState<Drag?> = remember(scene) { mutableStateOf<Drag?>(null) }
     val shown: Scene = drag.value?.scene ?: scene
-    val outline: Color = MaterialTheme.colorScheme.primary
 
     Canvas(
         Modifier.aspectRatio(format.width.toFloat() / format.height)
-            .pointerInput(scene, grid, safeZone) {
-                var item: Movable? = null
+            .pointerInput(scene, target) {
+                detectTapGestures(
+                    onTap       = { position: Point ->
+                        val factor: Double = format.width.toDouble() / size.width
+                        val hit: Movable? = scene.post.tappedMovable(position.x * factor, position.y * factor,
+                                                                     20.dp.toPx() * factor, editor.selected)
+                        if (hit?.name != editor.selected) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        editor.selected = hit?.name
+                    },
+                    onDoubleTap = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        val name: String? = editor.selected
+                        model.edit {
+                            if (name == null) it.resetOffsets(league.id, target.kind, format)
+                            else it.setOffset(league.id, target.kind, format, name, Offset())
+                        }
+                    }
+                )
+            }
+            .pointerInput(scene, target, editor.selected, grid, step, safeZone) {
+                val moved: Movable = scene.post.movables.find { it.name == editor.selected } ?: return@pointerInput
                 var rawX = 0.0
                 var rawY = 0.0
+                var guides = 0
                 fun finish() {
                     val last: Drag = drag.value ?: return
                     drag.value = last.copy(down = false)
                     model.edit { it.setOffset(league.id, target.kind, format, last.item.name, last.snapped.offset) }
                 }
                 detectDragGestures(
-                    onDragStart  = { position ->
-                        val factor: Double = format.width.toDouble() / size.width
-                        item = scene.post.movableAt(position.x * factor, position.y * factor, 24.dp.toPx() * factor)
-                        item?.let {
-                            val start: Offset = content.offset(league.id, target.kind, format, it.name)
-                            rawX = start.dx
-                            rawY = start.dy
-                        }
+                    onDragStart  = {
+                        val start: Offset = content.offset(league.id, target.kind, format, moved.name)
+                        rawX = start.dx
+                        rawY = start.dy
                     },
                     onDragEnd    = { finish() },
                     onDragCancel = { finish() },
                     onDrag       = { change, amount ->
-                        val moved: Movable? = item
-                        if (moved != null) {
-                            change.consume()
-                            rawX += amount.x / size.width
-                            rawY += amount.y / size.height
-                            val snapped: Snapped = Snapping.snap(moved, Offset(rawX, rawY),
-                                scene.post.movables.filter { it.name != moved.name }, format, if (grid) GRID_STEP else null, safeZone)
-                            val changed: Library = content.setOffset(league.id, target.kind, format, moved.name, snapped.offset)
-                            val redrawn: Scene = editor.recompose(scene, changed, league, target,
-                                                                  inputs.homeScore, inputs.awayScore, inputs.format)
-                            drag.value = Drag(moved, snapped, redrawn, true)
+                        change.consume()
+                        rawX += amount.x / size.width
+                        rawY += amount.y / size.height
+                        val snapped: Snapped = Snapping.snap(moved, Offset(rawX, rawY),
+                            scene.post.movables.filter { it.name != moved.name }, format, if (grid) step else null, safeZone)
+                        // A short buzz when the item catches a new line
+                        val lines: Int = (snapped.linesX + snapped.linesY).hashCode()
+                        if (lines != guides && (snapped.linesX.isNotEmpty() || snapped.linesY.isNotEmpty())) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
+                        guides = lines
+                        val changed: Library = content.setOffset(league.id, target.kind, format, moved.name, snapped.offset)
+                        val redrawn: Scene = editor.recompose(scene, changed, league, target,
+                                                              inputs.homeScore, inputs.awayScore, inputs.format)
+                        drag.value = Drag(moved, snapped, redrawn, true)
                     }
                 )
             }
@@ -92,35 +138,81 @@ fun MovePreview(scene: Scene, inputs: Inputs, target: Target, grid: Boolean, saf
         }
         if (safeZone) drawSafeZone(format)
         if (grid) {
-            val faint = Color.White.copy(alpha = 0.25f)
-            val cell: Float = (size.width * GRID_STEP).toFloat()
+            val faint = Color.White.copy(alpha = if (drag.value?.down == true) 0.38f else 0.18f)
+            val cell: Float = (size.width * step).toFloat()
             var x: Float = cell
             while (x < size.width - 1) {
-                drawLine(faint, androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Offset(x, size.height))
+                drawLine(faint, Point(x, 0f), Point(x, size.height))
                 x += cell
             }
             var y: Float = cell
             while (y < size.height - 1) {
-                drawLine(faint, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width, y))
+                drawLine(faint, Point(0f, y), Point(size.width, y))
                 y += cell
             }
         }
-        // Frames show what can be grabbed; guides show what the dragged item snapped to
+        // The picked item has a solid frame, the others are dashed
+        val picked: String? = editor.selected
+        val dashed = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 3.dp.toPx()))
         shown.post.movables.forEach { movable: Movable ->
-            drawRect(outline.copy(alpha = 0.7f),
-                     topLeft = androidx.compose.ui.geometry.Offset(movable.box.x.toFloat() * scaleX, movable.box.y.toFloat() * scaleY),
-                     size    = androidx.compose.ui.geometry.Size(movable.box.width.toFloat() * scaleX, movable.box.height.toFloat() * scaleY),
-                     style   = Stroke(1.dp.toPx()))
+            val active: Boolean = movable.name == picked
+            drawRect(FRAME.copy(alpha = if (active) 1f else if (picked != null) 0.4f else 0.9f),
+                     topLeft = Point(movable.box.x.toFloat() * scaleX, movable.box.y.toFloat() * scaleY),
+                     size    = Extent(movable.box.width.toFloat() * scaleX, movable.box.height.toFloat() * scaleY),
+                     style   = Stroke((if (active) 2.5.dp else 1.5.dp).toPx(), pathEffect = if (active) null else dashed))
+        }
+        // Middle of the canvas cyan, edges of the safe zone blue, other items pink
+        val zone: Box? = if (safeZone) format.safeWindow else null
+        fun color(line: Double, edges: List<Double>): Color = when {
+            abs(line - 0.5) < 0.0001                -> Color.Cyan
+            edges.any { abs(line - it) < 0.0001 }  -> Color.Blue
+            else                                    -> Color(0xFFFF2D92)
         }
         drag.value?.takeIf { it.down }?.snapped?.let { snapped: Snapped ->
             snapped.linesX.forEach { line: Double ->
                 val x: Float = line.toFloat() * size.width
-                drawLine(Color.Cyan, androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Offset(x, size.height), 2.dp.toPx())
+                val edges: List<Double> = zone?.let { listOf(it.x, it.x + it.width) }.orEmpty()
+                drawLine(color(line, edges), Point(x, 0f), Point(x, size.height), 2.dp.toPx())
             }
             snapped.linesY.forEach { line: Double ->
                 val y: Float = line.toFloat() * size.height
-                drawLine(Color.Cyan, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width, y), 2.dp.toPx())
+                val edges: List<Double> = zone?.let { listOf(it.y, it.y + it.height) }.orEmpty()
+                drawLine(color(line, edges), Point(0f, y), Point(size.width, y), 2.dp.toPx())
             }
         }
+    }
+}
+
+/** The movable items by name, and arrows that move the picked one step by step. */
+@Composable
+fun SelectionBar(scene: Scene, target: Target, model: LibraryViewModel, content: Library, league: LeagueEntry,
+                 editor: EditorViewModel) {
+    val format: CanvasFormat = scene.post.format
+    val picked: Movable? = scene.post.movables.find { it.name == editor.selected }
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        scene.post.movables.forEach { movable: Movable ->
+            val active: Boolean = movable.name == editor.selected
+            FilterChip(selected = active, onClick = { editor.selected = if (active) null else movable.name },
+                       label = { Text(movableLabel(movable.name)) })
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (picked != null) {
+            listOf(Triple("←", "Left", -1 to 0), Triple("↑", "Up", 0 to -1),
+                   Triple("↓", "Down", 0 to 1), Triple("→", "Right", 1 to 0))
+                .forEach { (symbol: String, name: String, way: Pair<Int, Int>) ->
+                    OutlinedButton(onClick = {
+                        model.edit {
+                            val current: Offset = it.offset(league.id, target.kind, format, picked.name)
+                            val next: Offset = picked.nudged(current, way.first, way.second, format,
+                                                             if (editor.grid) editor.gridStep else null)
+                            it.setOffset(league.id, target.kind, format, picked.name, next)
+                        }
+                    }, modifier = Modifier.semantics { contentDescription = "Move $name" }) { Text(symbol) }
+                }
+        }
+        TextButton(onClick = {
+            model.edit { it.resetOffsets(league.id, target.kind, format) }
+        }) { Text("Reset positions") }
     }
 }

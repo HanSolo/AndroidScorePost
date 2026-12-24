@@ -1,0 +1,137 @@
+package eu.hansolo.scorepost.core
+
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The functions added with the iOS update of 24.12.2026. */
+class ParityTest {
+    private val format: CanvasFormat = CanvasFormat.PORTRAIT_4X5
+    private val measurer = TextMeasurer { text: String, _: String, size: Double -> text.length * size * 0.6 }
+
+    private fun library(): Library = Library.empty().addLeague("L", "Test").setPlayer("L") {
+        it.copy(firstName = "Ann", lastName = "Smith", number = "7", values = listOf("12", "3", "4", "5", "6", "7"))
+    }
+
+    private fun Library.compose(kind: PostKind = PostKind.PLAYER): Post {
+        val league: LeagueEntry = manifest.leagues.first()
+        return PostComposer.compose(PostRequest(this, league, kind, 1, 2, format) { null }, measurer)
+    }
+
+    private fun Post.label(text: String): DrawItem.Label = items.filterIsInstance<DrawItem.Label>().first { it.text == text }
+
+    @Test
+    fun eachPlayerPartCanHaveItsOwnColor() {
+        val post: Post = library().setPlayerPart("L", "first", "fillHex", JsonPrimitive("#FF0000")).compose()
+        assertEquals("#FF0000", post.label("Ann").color)
+        assertEquals("#FFFFFF", post.label("Smith").color)
+    }
+
+    @Test
+    fun theTitleOfThePlayerPostCanHaveABox() {
+        val boxed: Library = library().setPlayerTitleItem("L", "plateHex", JsonPrimitive("#123456"))
+        assertTrue(boxed.compose().items.any { it is DrawItem.Plate && it.color == "#123456" })
+        val plain: Library = boxed.setPlayerTitleItem("L", "plateHex", null)
+        assertTrue(plain.compose().items.none { it is DrawItem.Plate })
+    }
+
+    @Test
+    fun brightnessIsKeptPerKindOfPostAndZeroIsNotStored() {
+        val bright: Library = library().setPhotoAdjust("L", PostKind.FINAL, "photoBrightness", 0.5)
+        assertEquals(0.5, bright.compose(PostKind.FINAL).brightness, 0.0001)
+        assertEquals(0.0, bright.compose(PostKind.HALFTIME).brightness, 0.0001)
+        val reset: Library = bright.setPhotoAdjust("L", PostKind.FINAL, "photoBrightness", 0.0)
+        assertNull(lookValues(reset.manifest.leagues.first(), PostKind.FINAL).number("photoBrightness"))
+    }
+
+    @Test
+    fun resettingTheTextSettingsRemovesColorsAndParts() {
+        val changed: Library = library().setPlayerPart("L", "first", "fillHex", JsonPrimitive("#FF0000"))
+        assertEquals("#FFFFFF", changed.resetTextSettings("L", PostKind.PLAYER).compose().label("Ann").color)
+    }
+
+    @Test
+    fun aTeamMovesToAnotherLeagueAndCanLoseItsLogo() {
+        val start: Library = Library.empty().addLeague("A", "One").addLeague("B", "Two")
+            .putTeam("A", "T", "Lions", "Town", "logo.png").chooseTeams("A", "T", null)
+        val moved: Library = start.moveTeam("A", "B", "T")
+        assertTrue(moved.manifest.leagues.first { it.id == "A" }.teams.isEmpty())
+        assertNull(moved.manifest.leagues.first { it.id == "A" }.homeTeam)
+        assertEquals(1, moved.manifest.leagues.first { it.id == "B" }.teams.size)
+        val bare: Library = moved.removeLogo("B", "T")
+        assertTrue(bare.files.isEmpty())
+    }
+
+    @Test
+    fun tappingAgainSelectsTheNextItem() {
+        val post: Post = library().compose()
+        val number: Movable = post.movables.first { it.name == "number" }
+        val x: Double = number.box.midX
+        val y: Double = number.box.midY
+        val first: Movable = checkNotNull(post.tappedMovable(x, y, 1.0, null))
+        val second: Movable = checkNotNull(post.tappedMovable(x, y, 1.0, first.name))
+        assertTrue(first.name != second.name)
+    }
+
+    @Test
+    fun arrowsMoveByOneStepAndStayOnTheCanvas() {
+        val item: Movable = library().compose().movables.first { it.name == "firstName" }
+        assertEquals(0.005, item.nudged(Offset(), 1, 0, format, null).dx, 0.00001)
+        assertEquals(0.05, item.nudged(Offset(), 1, 0, format, 0.05).dx, 0.00001)
+        assertTrue(item.nudged(Offset(5.0, 0.0), 1, 0, format, null).dx < 1.0)
+    }
+
+    private fun grid(width: Int, height: Int, opaque: (Int, Int) -> Boolean): BooleanArray =
+        BooleanArray(width * height) { opaque(it % width, it / width) }
+
+    @Test
+    fun theAreaOfAnOverlayIsDetected() {
+        val band: OverlayAnalysis = OverlayBox.analyze(grid(100, 125) { _, y -> y >= 100 }, 100, 125, format, null)
+        assertEquals(Orientation.HORIZONTAL, band.orientation)
+        assertEquals(0.824, band.box[1], 0.001)
+        val column: OverlayAnalysis = OverlayBox.analyze(grid(100, 125) { x, _ -> x < 40 }, 100, 125, format, null)
+        assertEquals(Orientation.VERTICAL_LEFT, column.orientation)
+        assertEquals(0.34, column.box[2], 0.001)
+        assertNull(OverlayBox.format(1000, 900))
+        assertEquals(format, OverlayBox.format(2160, 2700))
+    }
+
+    @Test
+    fun theLogoColorIgnoresWhiteAndGray() {
+        val red: Int = 0xFFCC1111.toInt()
+        assertEquals("#CC1111", LogoColor.dominantHex(intArrayOf(red, -1, -1, 0xFF777777.toInt())))
+        assertNull(LogoColor.dominantHex(intArrayOf(-1, 0xFF000000.toInt())))
+    }
+
+    @Test
+    fun overlaysAndIconsCanBeRenamed() {
+        val start: Library = library()
+            .addOverlay("O1", "Old", format, Orientation.HORIZONTAL, listOf(0.0, 0.8, 1.0, 0.2), "o.png")
+            .useOverlay("L", PostKind.FINAL, "O1")
+            .addIcon("I1", "Old", "i.png")
+        val renamed: Library = start.renameOverlay("O1", "New").renameIcon("I1", "Ball")
+        assertEquals("New", renamed.manifest.overlays.first().name)
+        assertEquals("Ball", renamed.manifest.icons!!.first().name)
+        assertEquals("New", renamed.layoutSettings(renamed.manifest.leagues.first(), PostKind.FINAL).overlay?.name)
+        assertEquals(start.files, renamed.files)
+    }
+
+    @Test
+    fun editingALookKeepsFieldsThisAppDoesNotKnow() {
+        val looks = """{"final":{"later":7,"text":{"fontName":"","scoreFontName":"","alsoLater":true}}}"""
+        val encoded: String = java.util.Base64.getEncoder().encodeToString(looks.encodeToByteArray())
+        val start: Library = library().let { lib ->
+            lib.copy(manifest = lib.manifest.copy(leagues = lib.manifest.leagues.map {
+                it.copy(settings = it.settings + ("ScorePost.looks" to encoded))
+            }))
+        }
+        val edited: Library = start.setTextNumber("L", PostKind.FINAL, "textScale", 1.5)
+            .setPhotoAdjust("L", PostKind.FINAL, "photoBrightness", 0.5)
+        val written: String = java.util.Base64.getDecoder()
+            .decode(edited.manifest.leagues.first().settings.getValue("ScorePost.looks")).decodeToString()
+        assertTrue(written.contains("\"later\":7"))
+        assertTrue(written.contains("\"alsoLater\":true"))
+    }
+}
