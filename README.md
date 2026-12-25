@@ -11,6 +11,9 @@ Native Android version of ScorePost. Kotlin, Jetpack Compose, minSdk 29.
 2. Tests: `./gradlew :core:test`
 3. Run `app` on a device.
 
+## What's New (0.22)
+- The title of every post and the Game Day subtitle can be rotated by 90, 180 or 270 degrees (Text tab).
+
 ## What's New (0.21)
 - Date and time of a Game Day post can be switched on and off separately. Without the date, the time moves up into its place.
 

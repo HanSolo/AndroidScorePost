@@ -36,18 +36,26 @@ object PostRenderer {
         canvas.save()
         canvas.clipRect(full)
         drawPhoto(canvas, scene, transform, full)
-        for (item in post.items) {
-            when (item) {
-                is DrawItem.Gradient -> drawGradient(canvas, item, full)
-                is DrawItem.Overlay  -> scene.images[item.file]?.let { canvas.drawBitmap(it, null, full, imagePaint()) }
-                is DrawItem.Fill     -> canvas.drawRect(item.box.toRect(), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = parse(item.color) })
-                is DrawItem.Picture  -> scene.images[item.file]?.let { drawFitted(canvas, it, item.box) }
-                is DrawItem.Label    -> drawLabel(canvas, scene.fonts, item)
-                is DrawItem.Plate    -> drawPlate(canvas, item)
-                is DrawItem.Icon     -> drawIcon(canvas, scene, item)
+        post.items.forEach { drawItem(canvas, scene, it, full) }
+        canvas.restore()
+    }
+
+    private fun drawItem(canvas: Canvas, scene: Scene, item: DrawItem, full: RectF) {
+        when (item) {
+            is DrawItem.Gradient -> drawGradient(canvas, item, full)
+            is DrawItem.Overlay  -> scene.images[item.file]?.let { canvas.drawBitmap(it, null, full, imagePaint()) }
+            is DrawItem.Fill     -> canvas.drawRect(item.box.toRect(), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = parse(item.color) })
+            is DrawItem.Picture  -> scene.images[item.file]?.let { drawFitted(canvas, it, item.box) }
+            is DrawItem.Label    -> drawLabel(canvas, scene.fonts, item)
+            is DrawItem.Plate    -> drawPlate(canvas, item)
+            is DrawItem.Icon     -> drawIcon(canvas, scene, item)
+            is DrawItem.Turned   -> {
+                canvas.save()
+                canvas.rotate(90f * item.turns, item.x.toFloat(), item.y.toFloat())
+                item.items.forEach { drawItem(canvas, scene, it, full) }
+                canvas.restore()
             }
         }
-        canvas.restore()
     }
 
     /** The blurred, darkened copy that fills the canvas behind a zoomed out photo. Made once per photo and format. */

@@ -162,15 +162,15 @@ fun TextPanel(model: LibraryViewModel, library: Library, league: LeagueEntry, ki
         if (setup != null) {
             val item: ItemStyle = setup.style(part)
             return PartLook(item.fontName, item.scale.takeIf { abs(it - 1.0) > 0.001 }, item.outlined, item.fillHex,
-                            item.border, item.strokeHex)
+                            item.border, item.strokeHex, item.turns)
         }
         val own: LookValues = text.part(part)
         return PartLook(own.string("fontName"), own.number("scale"), own.flag("outlined"), own.string("fillHex"),
-                        own.flag("border"), own.string("strokeHex"))
+                        own.flag("border"), own.string("strokeHex"), own.number("turns")?.toInt())
     }
 
     @Composable
-    fun section(title: String, part: String, size: PartSize, extra: @Composable () -> Unit = {}) {
+    fun section(title: String, part: String, size: PartSize, rotatable: Boolean = false, extra: @Composable () -> Unit = {}) {
         val own: PartLook = partLook(part)
         fun set(field: String, value: JsonPrimitive?) = model.edit { it.setPartLook(league.id, kind, part, field, value) }
         fun string(field: String, value: String?) = set(field, value?.let { JsonPrimitive(it) })
@@ -205,13 +205,21 @@ fun TextPanel(model: LibraryViewModel, library: Library, league: LeagueEntry, ki
                 }
             }
         }
+        if (rotatable) {
+            val turns: Int = (((own.turns ?: 0) % 4) + 4) % 4
+            Setting("Rotation") {
+                Choice("${turns * 90}°", (0..3).map { it.toString() to "${it * 90}°" }) { id: String ->
+                    set("turns", id.toInt().takeIf { it != 0 }?.let { JsonPrimitive(it) })
+                }
+            }
+        }
         extra()
     }
 
     fun shared(key: String): PartSize = PartSize(store = key, value = text.number(key) ?: 1.0)
 
     key(league.id, kind, league.homeTeam) {
-        section("Title", "title", shared("textScale")) {
+        section("Title", "title", shared("textScale"), rotatable = true) {
             if (playerPost) {
                 val box: LookValues = text.titleItem
                 PlateEditor(box.string("plateHex"), box.string("plateBorderHex"), box.number("plateOpacity") ?: 1.0,
@@ -228,7 +236,7 @@ fun TextPanel(model: LibraryViewModel, library: Library, league: LeagueEntry, ki
             section("VS", "versus", shared("vsScale"))
             section("Team names", "names", PartSize())
             section("Header", "text1", PartSize())
-            section("Subtitle", "text2", PartSize())
+            section("Subtitle", "text2", PartSize(), rotatable = true)
             section("Extra line", "text3", PartSize())
             section("Footer", "text4", PartSize())
             section("Extra line 2", "text5", PartSize())
@@ -250,7 +258,7 @@ fun TextPanel(model: LibraryViewModel, library: Library, league: LeagueEntry, ki
 
 /** The own settings of one text; null = the shared setting. */
 private class PartLook(val fontName: String?, val scale: Double?, val outlined: Boolean?, val fillHex: String?,
-                       val border: Boolean?, val strokeHex: String?)
+                       val border: Boolean?, val strokeHex: String?, val turns: Int?)
 
 /** Where the size slider of a text stores its value: in the text setting [store], or with the text itself. */
 private class PartSize(val store: String? = null, val value: Double? = null, val fallback: Double = 1.0,

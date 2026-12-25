@@ -11,7 +11,7 @@ android {
         applicationId = "eu.hansolo.scorepost"
         minSdk        = 29
         targetSdk     = 36
-        versionCode   = 21
+        versionCode   = 23
         versionName   = "1.00"
     }
 

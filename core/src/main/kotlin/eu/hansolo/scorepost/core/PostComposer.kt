@@ -23,6 +23,8 @@ sealed interface DrawItem {
                      val outlineColor: String?, val outline: Double, val hollow: Boolean,
                      /** Extra space after each letter, in pixels. */
                      val tracking: Double = 0.0, val shadow: Boolean = false, val alpha: Double = 1.0) : DrawItem
+    /** Items drawn rotated by [turns] quarter turns clockwise around [x], [y]. */
+    data class Turned(val x: Double, val y: Double, val turns: Int, val items: List<DrawItem>) : DrawItem
     /** The shape behind a Game Day text: a parallelogram ([slant] pixels) or a pill. */
     data class Plate(val box: Box, val color: String, val alpha: Double, val slant: Double, val pill: Boolean,
                      val border: String?, val borderWidth: Double, val shadow: Double) : DrawItem
@@ -49,6 +51,31 @@ data class PostRequest(
     /** Width / height of a stored image, needed for sponsor logos. */
     val aspect    : (String) -> Double?
 )
+
+/** Quarter turns clockwise, 0 to 3. */
+internal fun quarterTurns(stored: Int?): Int = (((stored ?: 0) % 4) + 4) % 4
+
+/**
+ * The frame of a text turned by a quarter: around the same center, as wide as the old frame was high and as
+ * high as the text is long (at least the old height, at most two canvas heights).
+ */
+internal fun turnedFrame(slot: Slot, turns: Int, text: String, font: String, tracking: Double,
+                         format: CanvasFormat, measurer: TextMeasurer): Box {
+    if (turns % 2 == 0) return slot.box
+    val box: Box = slot.box
+    val size: Double = box.height * slot.fontScale
+    val natural: Double = measurer.width(text, font, size) + tracking * size * text.length + size * 0.3
+    val length: Double = min(max(natural, box.height), format.height * 2.0)
+    return Box(box.midX - box.height / 2, box.midY - length / 2, box.height, length)
+}
+
+/** [draw] lays a text out with the long side horizontal; a turned text is then rotated around the center of [frame]. */
+internal fun turned(frame: Box, turns: Int, draw: (Box) -> List<DrawItem>): List<DrawItem> {
+    if (turns == 0) return draw(frame)
+    val layout: Box = if (turns % 2 == 0) frame
+                      else Box(frame.midX - frame.height / 2, frame.midY - frame.width / 2, frame.height, frame.width)
+    return listOf(DrawItem.Turned(frame.midX, frame.midY, turns, draw(layout)))
+}
 
 /** [base] is the edge the slot has anyway; an own setting switches it on or off or gives it another color. */
 internal fun borderColor(base: String?, border: Boolean?, own: String?, shared: String): String? = when {
@@ -265,6 +292,17 @@ object PostComposer {
         fun ink(slot: SlotKind): String = own(slot).string("fillHex") ?: fill
         val titleItem: ItemStyle = ItemStyle.of(text.child("titleItem").json)
 
+        // A title on its side gets a frame that fits its text, also for touching and moving it
+        val titleTurns: Int = quarterTurns(text.child("parts").child("title").double("turns")?.toInt())
+        val title: String = look.string("title") ?: kind.defaultTitle
+        slots = slots.map { slot ->
+            if (slot.kind != SlotKind.TITLE || titleTurns == 0) return@map slot
+            val upper: Boolean = player != null && titleItem.uppercase
+            val tracking: Double = if (player != null) titleItem.tracking else 0.0
+            slot.copy(box = turnedFrame(slot, titleTurns, if (upper) title.uppercase() else title,
+                                        fontOf(slot.kind), tracking, format, measurer))
+        }
+
         for (slot in slots) {
             when (slot.kind) {
                 SlotKind.HOME_LOGO -> logoOrName(slot, league.homeTeam)
@@ -289,21 +327,24 @@ object PostComposer {
                                              outlineColor, scoreSize * OUTLINE, hollow))
                 }
                 SlotKind.TITLE, SlotKind.VERSUS -> {
-                    val value: String = if (slot.kind == SlotKind.VERSUS) "vs" else look.string("title") ?: kind.defaultTitle
+                    val value: String = if (slot.kind == SlotKind.VERSUS) "vs" else title
                     val font: String = fontOf(slot.kind)
                     val color: String = ink(slot.kind)
                     val outlineColor: String? = edge(slot)
-                    if (player != null && slot.kind == SlotKind.TITLE && titleItem.needsStyledDrawing) {
-                        val shown: String = if (titleItem.uppercase) value.uppercase() else value
-                        items.addAll(GameDayComposer.styled(library, shown, slot.box, slot.box.height * slot.fontScale,
-                            GameDayComposer.TextLook(font, color, outlineColor, isHollow(slot.kind), titleItem), measurer))
-                    } else {
-                        val size: Double = shrunk(value, font, slot.box.height * slot.fontScale, slot.box.width)
-                        val shown: String = if (player != null && titleItem.uppercase && slot.kind == SlotKind.TITLE)
-                            value.uppercase() else value
-                        items.add(DrawItem.Label(slot.box, shown, font, size, color, outlineColor,
-                                                 size * OUTLINE, isHollow(slot.kind)))
-                    }
+                    val turns: Int = if (slot.kind == SlotKind.TITLE) titleTurns else 0
+                    items.addAll(turned(slot.box, turns) { box: Box ->
+                        if (player != null && slot.kind == SlotKind.TITLE && titleItem.needsStyledDrawing) {
+                            val shown: String = if (titleItem.uppercase) value.uppercase() else value
+                            GameDayComposer.styled(library, shown, box, box.height * slot.fontScale,
+                                GameDayComposer.TextLook(font, color, outlineColor, isHollow(slot.kind), titleItem), measurer)
+                        } else {
+                            val size: Double = shrunk(value, font, box.height * slot.fontScale, box.width)
+                            val shown: String = if (player != null && titleItem.uppercase && slot.kind == SlotKind.TITLE)
+                                value.uppercase() else value
+                            listOf(DrawItem.Label(box, shown, font, size, color, outlineColor,
+                                                  size * OUTLINE, isHollow(slot.kind)))
+                        }
+                    })
                 }
                 SlotKind.FIRST_NAME, SlotKind.LAST_NAME, SlotKind.NUMBER, in PlayerLayout.values, in PlayerLayout.labels -> {
                     val value: String = string(slot.kind)

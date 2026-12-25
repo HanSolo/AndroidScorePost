@@ -229,7 +229,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 if (options.outHeight > 0) options.outWidth.toDouble() / options.outHeight else null
             }, measurer
         )
-        val used: List<String> = post.items.mapNotNull {
+        // A turned text may carry an icon of its own
+        val flat: List<DrawItem> = post.items.flatMap { if (it is DrawItem.Turned) it.items else listOf(it) }
+        val used: List<String> = flat.mapNotNull {
             when (it) {
                 is DrawItem.Overlay -> it.file
                 is DrawItem.Picture -> it.file

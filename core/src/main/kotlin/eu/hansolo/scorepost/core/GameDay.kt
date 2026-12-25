@@ -33,7 +33,9 @@ data class ItemStyle(
     /** Outline instead of fill, and the dark edge around filled letters; null = the shared settings. */
     val outlined       : Boolean? = null,
     val border         : Boolean? = null,
-    val strokeHex      : String? = null
+    val strokeHex      : String? = null,
+    /** Quarter turns clockwise; title and subtitle only. */
+    val turns          : Int     = 0
 ) {
     /** Plain texts keep the simple drawing (needsStyledRendering on iOS). */
     val needsStyledDrawing: Boolean
@@ -48,7 +50,8 @@ data class ItemStyle(
                 n.bool("plateWide") == true, n.double("tracking") ?: 0.0, n.bool("uppercase") == true,
                 n.bool("shadow") == true, n.string("icon").orEmpty(), n.bool("iconOriginal") == true,
                 n.bool("iconAfter") == true, n.bool("rules") == true, n.double("scale") ?: 1.0,
-                n.string("fontName"), n.bool("outlined"), n.bool("border"), n.string("strokeHex")
+                n.string("fontName"), n.bool("outlined"), n.bool("border"), n.string("strokeHex"),
+                n.double("turns")?.toInt() ?: 0
             )
         }
     }
@@ -339,6 +342,16 @@ internal object GameDayComposer {
         fun shown(kind: SlotKind, style: ItemStyle): String =
             value(kind).let { if (style.uppercase) it.uppercase() else it }
 
+        // Title and subtitle can stand on their side
+        fun turnsOf(kind: SlotKind): Int =
+            if (kind == SlotKind.TITLE || kind == SlotKind.TEXT2) quarterTurns(setup.style(itemKey(kind)!!).turns) else 0
+        slots = slots.map { slot ->
+            val turns: Int = turnsOf(slot.kind)
+            if (turns == 0) return@map slot
+            val style: ItemStyle = setup.style(itemKey(slot.kind)!!)
+            slot.copy(box = turnedFrame(slot, turns, shown(slot.kind, style), fontOf(slot.kind), style.tracking, format, measurer))
+        }
+
         // Both team names share the size at which the longer one fits
         val names2: ItemStyle = setup.style("names")
         var nameSize = Double.MAX_VALUE
@@ -396,7 +409,7 @@ internal object GameDayComposer {
                         if (natural > 0 && slot.box.width / natural < 0.7) splitAddress(string) else null
                     }
                     if (rows == null) {
-                        items.addAll(styled(library, string, slot.box, size, look2, measurer))
+                        items.addAll(turned(slot.box, turnsOf(slot.kind)) { styled(library, string, it, size, look2, measurer) })
                     } else {
                         val upper = Box(slot.box.x, slot.box.y - slot.box.height, slot.box.width, slot.box.height)
                         items.addAll(styled(library, rows.first, upper, size, look2, measurer))

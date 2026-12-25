@@ -186,4 +186,31 @@ class ParityTest {
         assertTrue(dateOnly.slots.none { it.kind == SlotKind.TIME })
         assertEquals(dateBox, dateOnly.slots.first { it.kind == SlotKind.DATE }.box)
     }
+
+    @Test
+    fun titleOfAFinalCanStandOnItsSide() {
+        val upright: Box = library().compose(PostKind.FINAL).slots.first { it.kind == SlotKind.TITLE }.box
+        val post: Post = library().setPartLook("L", PostKind.FINAL, "title", "turns", JsonPrimitive(1)).compose(PostKind.FINAL)
+        val frame: Box = post.slots.first { it.kind == SlotKind.TITLE }.box
+        assertEquals(upright.height, frame.width, 0.001)
+        assertEquals(upright.midX, frame.midX, 0.001)
+        assertEquals(upright.midY, frame.midY, 0.001)
+        val turned: DrawItem.Turned = post.items.filterIsInstance<DrawItem.Turned>().single()
+        assertEquals(1, turned.turns)
+        val label: DrawItem.Label = turned.items.filterIsInstance<DrawItem.Label>().single()
+        assertEquals(frame.height, label.box.width, 0.001)
+        val grabbed: Box = post.movables.first { it.name == "title" }.box
+        assertEquals(frame.height, grabbed.height, 0.001)
+        assertEquals(frame.width, grabbed.width, 0.001)
+    }
+
+    @Test
+    fun gameDaySubtitleTurnsButOtherLinesDoNot() {
+        val lib: Library = library()
+            .setExtra("L", 0, "Header", true).setExtra("L", 1, "Subtitle", true)
+            .setPartLook("L", PostKind.GAME_DAY, "text1", "turns", JsonPrimitive(2))
+            .setPartLook("L", PostKind.GAME_DAY, "text2", "turns", JsonPrimitive(2))
+        val turned: DrawItem.Turned = lib.compose(PostKind.GAME_DAY).items.filterIsInstance<DrawItem.Turned>().single()
+        assertEquals("Subtitle", turned.items.filterIsInstance<DrawItem.Label>().single().text)
+    }
 }
