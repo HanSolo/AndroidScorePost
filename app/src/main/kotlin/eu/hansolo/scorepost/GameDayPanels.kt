@@ -160,7 +160,8 @@ fun GameDayLayout(model: LibraryViewModel, league: LeagueEntry) {
             model.edit { it.setGameDayFlag(league.id, "freeVersus", value) }
         }
     }
-    Toggle("Date and time", look.flag("showDateTime") ?: true) { lookFlag("showDateTime", it) }
+    Toggle("Date", look.flag("showDateTime") ?: true) { lookFlag("showDateTime", it) }
+    Toggle("Time", look.flag("showTime") ?: true) { lookFlag("showTime", it) }
     Toggle("Address", look.flag("showAddress") ?: true) { lookFlag("showAddress", it) }
 }
 

@@ -11,6 +11,9 @@ Native Android version of ScorePost. Kotlin, Jetpack Compose, minSdk 29.
 2. Tests: `./gradlew :core:test`
 3. Run `app` on a device.
 
+## What's New (0.21)
+- Date and time of a Game Day post can be switched on and off separately. Without the date, the time moves up into its place.
+
 ## What's New (0.20)
 - Every text can have its own size, color, outline, border and font, in all four post types (Text tab).
 - Game Day has a second extra line.

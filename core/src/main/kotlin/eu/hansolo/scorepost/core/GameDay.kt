@@ -132,7 +132,7 @@ internal object GameDayComposer {
     private val LogoSize.edge: Double get() = when (this) { LogoSize.SMALL -> 0.20; LogoSize.MEDIUM -> 0.30; LogoSize.LARGE -> 0.36 }
     private val LogoSize.between: Double get() = if (this == LogoSize.LARGE) 0.14 else 0.20
 
-    private fun slots(f: CanvasFormat, setup: GameDaySettings, logos: LogoSize?, title: Boolean, dateTime: Boolean,
+    private fun slots(f: CanvasFormat, setup: GameDaySettings, logos: LogoSize?, title: Boolean, showDate: Boolean, showTime: Boolean,
                       address: Boolean, versus: Boolean): List<Slot> {
         val w: Double = f.width.toDouble()
         val h: Double = f.height.toDouble()
@@ -190,10 +190,9 @@ internal object GameDayComposer {
                 add(SlotKind.AWAY_LOGO, Box(x, top + logo + g + vsH + g, logo, logo))
             }
         }
-        if (dateTime) {
-            add(SlotKind.DATE, Box(margin, dateY, w - 2 * margin, dateH))
-            add(SlotKind.TIME, Box(margin, dateY + dateH, w - 2 * margin, dateH))
-        }
+        if (showDate) add(SlotKind.DATE, Box(margin, dateY, w - 2 * margin, dateH))
+        // Without the date the time takes its place
+        if (showTime) add(SlotKind.TIME, Box(margin, if (showDate) dateY + dateH else dateY, w - 2 * margin, dateH))
         if (address) add(SlotKind.ADDRESS, Box(margin, addrY, w - 2 * margin, addrH))
 
         val lineH: Double = h * 0.04
@@ -251,7 +250,8 @@ internal object GameDayComposer {
         var slots: List<Slot> = slots(
             format, setup, logos,
             title    = look.bool("showTitle") ?: true,
-            dateTime = look.bool("showDateTime") ?: true,
+            showDate = look.bool("showDateTime") ?: true,   // the date row only, name kept for stored looks
+            showTime = look.bool("showTime") ?: true,
             address  = (look.bool("showAddress") ?: true) && setup.address.isNotBlank(),
             versus   = !setup.logosFree || setup.freeVersus
         )

@@ -174,4 +174,16 @@ class ParityTest {
         assertEquals(null, formatPattern(time, "HH:mm Uhr", DateLanguage.EN))
         assertEquals("December 19, 2026", DateStyle.of("monthDayYear").format(time))
     }
+
+    @Test
+    fun dateAndTimeCanBeSwitchedOnTheirOwn() {
+        val both: Post = library().compose(PostKind.GAME_DAY)
+        val dateBox: Box = both.slots.first { it.kind == SlotKind.DATE }.box
+        val timeOnly: Post = library().setLookFlag("L", PostKind.GAME_DAY, "showDateTime", false).compose(PostKind.GAME_DAY)
+        assertTrue(timeOnly.slots.none { it.kind == SlotKind.DATE })
+        assertEquals(dateBox, timeOnly.slots.first { it.kind == SlotKind.TIME }.box)
+        val dateOnly: Post = library().setLookFlag("L", PostKind.GAME_DAY, "showTime", false).compose(PostKind.GAME_DAY)
+        assertTrue(dateOnly.slots.none { it.kind == SlotKind.TIME })
+        assertEquals(dateBox, dateOnly.slots.first { it.kind == SlotKind.DATE }.box)
+    }
 }
