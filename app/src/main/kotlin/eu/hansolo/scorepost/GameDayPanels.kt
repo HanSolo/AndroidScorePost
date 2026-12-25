@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import eu.hansolo.scorepost.core.DateLanguage
 import eu.hansolo.scorepost.core.DateStyle
 import eu.hansolo.scorepost.core.GameDaySettings
 import eu.hansolo.scorepost.core.IconArt
@@ -171,7 +172,7 @@ fun GameDayText(model: LibraryViewModel, league: LeagueEntry) {
     val owner = "${league.id}.${league.homeTeam}"
     fun string(key: String, value: String) = model.edit { it.setGameDayString(league.id, key, value) }
 
-    repeat(4) { index: Int ->
+    repeat(5) { index: Int ->
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Switch(checked = setup.extraOn[index], onCheckedChange = { on: Boolean ->
                 model.edit { current: Library ->
@@ -179,7 +180,7 @@ fun GameDayText(model: LibraryViewModel, league: LeagueEntry) {
                     current.setExtra(league.id, index, gameDaySettings(stored).extraTexts[index], on)
                 }
             })
-            StoredField("$owner.text$index", setup.extraTexts[index], "Line ${index + 1}") { value: String ->
+            StoredField("$owner.text$index", setup.extraTexts[index], LINE_NAMES[index]) { value: String ->
                 model.edit { current: Library ->
                     val stored: LeagueEntry = current.manifest.leagues.first { it.id == league.id }
                     current.setExtra(league.id, index, value, gameDaySettings(stored).extraOn[index])
@@ -197,7 +198,12 @@ fun GameDayText(model: LibraryViewModel, league: LeagueEntry) {
     }
 
     val time: ZonedDateTime = gameDayTime(league)
-    ChoiceSetting("Date format", DateStyle.entries.map { it.key to it.format(time) },
+    val language: DateLanguage = DateLanguage.of(text.string("dateLanguage"))
+    fun textString(key: String, value: String?) = model.edit { it.setTextString(league.id, PostKind.GAME_DAY, key, value) }
+    ChoiceSetting("Language", DateLanguage.entries.map { it.key to it.title }, language.key) { key: String ->
+        textString("dateLanguage", key.takeIf { it != DateLanguage.EN.key })
+    }
+    ChoiceSetting("Date format", DateStyle.entries.map { it.key to it.format(time, language) },
                   DateStyle.of(text.string("dateStyle")).key) { key: String ->
         model.edit { it.setTextString(league.id, PostKind.GAME_DAY, "dateStyle", key) }
     }
@@ -205,13 +211,26 @@ fun GameDayText(model: LibraryViewModel, league: LeagueEntry) {
                   TimeStyle.of(text.string("timeStyle")).key) { key: String ->
         model.edit { it.setTextString(league.id, PostKind.GAME_DAY, "timeStyle", key) }
     }
+    // Patterns belong to the league like the styles above, not to the home team
+    StoredField("${league.id}.datePattern", text.string("datePattern").orEmpty(), "Own date pattern (e.g. dd MMMM yyyy)") {
+        textString("datePattern", it.ifEmpty { null })
+    }
+    StoredField("${league.id}.timePattern", text.string("timePattern").orEmpty(), "Own time pattern (e.g. HH:mm 'Uhr')") {
+        textString("timePattern", it.ifEmpty { null })
+    }
+    Text("dd day, MMMM month, MMM short month, yyyy year, EEEE weekday, HH hour, mm minute. Fixed text goes in " +
+         "'single quotes'. A pattern replaces the format above; if it is not valid, the format applies.",
+         style = MaterialTheme.typography.bodySmall)
     StoredField("$owner.dateText", setup.dateText, "Own date text (replaces the date)") { string("dateText", it) }
     StoredField("$owner.timeText", setup.timeText, "Own time text (replaces the time)") { string("timeText", it) }
 }
 
+private val LINE_NAMES: List<String> = listOf("Header", "Subtitle", "Extra line", "Footer", "Extra line 2")
+
 private val ITEMS: List<Pair<String, String>> = listOf(
     "title" to "Title", "date" to "Date", "time" to "Time", "address" to "Address", "versus" to "VS",
-    "names" to "Team names", "text1" to "Line 1", "text2" to "Line 2", "text3" to "Line 3", "text4" to "Line 4"
+    "names" to "Team names", "text1" to "Header", "text2" to "Subtitle", "text3" to "Extra line", "text4" to "Footer",
+    "text5" to "Extra line 2"
 )
 
 private const val NONE: String = "none"
@@ -251,7 +270,7 @@ private fun ItemDesign(model: LibraryViewModel, library: Library, league: League
         ColorSetting("Last word", style.fill2Hex, "Same color") { string("fill2Hex", it) }
         Toggle("Last word as outline only", style.outline2) { flag("outline2", it) }
     }
-    SizeSetting("Size", style.scale, 0.5f..2.0f, 1.0) { number("scale", it) }
+    SizeSetting("Size", style.scale, 0.3f..2.5f, 1.0) { number("scale", it) }
     SizeSetting("Spacing", style.tracking, 0f..0.4f, 0.0) { number("tracking", it) }
     Toggle("Uppercase", style.uppercase) { flag("uppercase", it) }
     Toggle("Shadow", style.shadow) { flag("shadow", it) }

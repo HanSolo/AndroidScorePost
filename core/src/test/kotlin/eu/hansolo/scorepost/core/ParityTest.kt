@@ -134,4 +134,44 @@ class ParityTest {
         assertTrue(written.contains("\"later\":7"))
         assertTrue(written.contains("\"alsoLater\":true"))
     }
+
+    @Test
+    fun titleAndVersusOfAFinalCanHaveTheirOwnLook() {
+        val lib: Library = library()
+            .setPartLook("L", PostKind.FINAL, "title", "fontName", JsonPrimitive("Own-Font"))
+            .setPartLook("L", PostKind.FINAL, "title", "fillHex", JsonPrimitive("#FF0000"))
+            .setPartLook("L", PostKind.FINAL, "title", "border", JsonPrimitive(true))
+            .setPartLook("L", PostKind.FINAL, "title", "strokeHex", JsonPrimitive("#00FF00"))
+            .setTextFlag("L", PostKind.FINAL, "outline", false)
+            .setLookFlag("L", PostKind.FINAL, "showTitle", true)
+        val title: DrawItem.Label = lib.compose(PostKind.FINAL).label("FINAL")
+        assertEquals("Own-Font", title.font)
+        assertEquals("#FF0000", title.color)
+        assertEquals("#00FF00", title.outlineColor)
+    }
+
+    @Test
+    fun gameDayTextsCanHaveTheirOwnLookAndAFifthLine() {
+        val lib: Library = library()
+            .setExtra("L", 4, "Come early", true)
+            .setPartLook("L", PostKind.GAME_DAY, "text5", "fontName", JsonPrimitive("Own-Font"))
+            .setPartLook("L", PostKind.GAME_DAY, "text5", "outlined", JsonPrimitive(true))
+            .setPartLook("L", PostKind.GAME_DAY, "text5", "border", JsonPrimitive(false))
+        val line: DrawItem.Label = lib.compose(PostKind.GAME_DAY).label("Come early")
+        assertEquals("Own-Font", line.font)
+        assertTrue(line.hollow)
+        assertEquals(null, line.outlineColor)
+        assertEquals(5, gameDaySettings(lib.manifest.leagues.first()).extraTexts.size)
+    }
+
+    @Test
+    fun ownDatePatternWinsAndUsesTheLanguage() {
+        val time: java.time.ZonedDateTime = java.time.ZonedDateTime.of(2026, 12, 19, 19, 30, 0, 0, java.time.ZoneOffset.UTC)
+        assertEquals("19 Dezember 2026", formatPattern(time, "dd MMMM yyyy", DateLanguage.DE))
+        assertEquals("19:30 Uhr", formatPattern(time, "HH:mm 'Uhr'", DateLanguage.EN))
+        assertEquals("Samstag", formatPattern(time, "EEEE", DateLanguage.DE))
+        assertEquals(null, formatPattern(time, "  ", DateLanguage.EN))
+        assertEquals(null, formatPattern(time, "HH:mm Uhr", DateLanguage.EN))
+        assertEquals("December 19, 2026", DateStyle.of("monthDayYear").format(time))
+    }
 }

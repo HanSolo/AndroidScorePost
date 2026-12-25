@@ -1,5 +1,13 @@
 package eu.hansolo.scorepost
 
+import kotlinx.serialization.json.JsonPrimitive
+import eu.hansolo.scorepost.core.setPlayerTitleItem
+import eu.hansolo.scorepost.core.setPartLook
+import eu.hansolo.scorepost.core.gameDaySettings
+import eu.hansolo.scorepost.core.PostComposer
+import eu.hansolo.scorepost.core.ItemStyle
+import eu.hansolo.scorepost.core.GameDaySettings
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.input.pointer.pointerInput
@@ -64,6 +72,7 @@ import kotlin.math.roundToInt
 private const val DEFAULT: String = "default"
 private const val SYSTEM: String = "system"
 private const val IMPORT_FONT: String = "import"
+private const val SHARED: String = "shared"
 
 private val SWATCHES: List<String> = listOf(
     "#FFFFFF", "#000000", "#FFE600", "#F26B21", "#E10600",
@@ -117,11 +126,13 @@ fun TextPanel(model: LibraryViewModel, library: Library, league: LeagueEntry, ki
         }
     }
 
-    // Colors and outline
+    // Color and border of all texts
+    val outline: Boolean = text.flag("outline") ?: true
+    val allHollow: Boolean = text.flag("textOutlined") == true
     ColorSetting("Text color", text.string("fillHex"), "White") { textString("fillHex", it) }
-    Toggle("Outline", text.flag("outline") ?: true) { textFlag("outline", it) }
-    ColorSetting("Outline color", text.string("strokeHex"), "Black") { textString("strokeHex", it) }
-    Toggle("Texts as outline only", text.flag("textOutlined") == true) { textFlag("textOutlined", it) }
+    Toggle("Border", outline) { textFlag("outline", it) }
+    if (outline) ColorSetting("Border color", text.string("strokeHex"), "Black") { textString("strokeHex", it) }
+    Toggle("Texts as outline only", allHollow) { textFlag("textOutlined", it) }
 
     // Scores
     if (!gameDay && !playerPost) {
@@ -138,23 +149,112 @@ fun TextPanel(model: LibraryViewModel, library: Library, league: LeagueEntry, ki
             Toggle("Home score as outline only", text.flag("homeScoreOutlined") == true) { textFlag("homeScoreOutlined", it) }
             Toggle("Away score as outline only", text.flag("awayScoreOutlined") == true) { textFlag("awayScoreOutlined", it) }
         }
+        key(league.id, kind) {
+            SizeSetting("Score size", text.number("scoreScale") ?: 1.0, 0.5f..1.0f, 1.0) { textNumber("scoreScale", it) }
+        }
     }
 
-    // Sizes
-    key(league.id, kind) {
-        SizeSetting("Title size", text.number("textScale") ?: 1.0, 0.3f..2.5f, 1.0) { textNumber("textScale", it) }
+    // Each text on its own
+    Text("Single texts", style = MaterialTheme.typography.titleSmall)
+    val setup: GameDaySettings? = if (gameDay) gameDaySettings(league) else null
+
+    fun partLook(part: String): PartLook {
+        if (setup != null) {
+            val item: ItemStyle = setup.style(part)
+            return PartLook(item.fontName, item.scale.takeIf { abs(it - 1.0) > 0.001 }, item.outlined, item.fillHex,
+                            item.border, item.strokeHex)
+        }
+        val own: LookValues = text.part(part)
+        return PartLook(own.string("fontName"), own.number("scale"), own.flag("outlined"), own.string("fillHex"),
+                        own.flag("border"), own.string("strokeHex"))
+    }
+
+    @Composable
+    fun section(title: String, part: String, size: PartSize, extra: @Composable () -> Unit = {}) {
+        val own: PartLook = partLook(part)
+        fun set(field: String, value: JsonPrimitive?) = model.edit { it.setPartLook(league.id, kind, part, field, value) }
+        fun string(field: String, value: String?) = set(field, value?.let { JsonPrimitive(it) })
+        var open: Boolean by rememberSaveable(part) { mutableStateOf(false) }
+        TextButton(onClick = { open = !open }) { Text((if (open) "▾ " else "▸ ") + title) }
+        if (!open) return
+        // A size that all posts of a kind share is stored with the text settings, any other with the part
+        SizeSetting("Size", size.value ?: own.scale ?: size.fallback, size.range, size.fallback,
+                    changed = if (size.value != null) abs(size.value - size.fallback) > 0.001 else own.scale != null,
+                    onReset = if (size.store == null) ({ set("scale", null) }) else null) { value: Double ->
+            val rounded: Double = (value * 100).roundToInt() / 100.0
+            if (size.store != null) textNumber(size.store, rounded) else set("scale", JsonPrimitive(rounded))
+        }
+        ColorSetting("Color", own.fillHex, "Shared color") { string("fillHex", it) }
+        val hollow: Boolean = own.outlined ?: allHollow
+        Toggle("Outline only", hollow) { set("outlined", JsonPrimitive(it)) }
+        if (!hollow) {
+            Toggle("Border", own.border ?: outline) { on: Boolean ->
+                set("border", if (on == outline) null else JsonPrimitive(on))
+            }
+            if (own.border ?: outline) ColorSetting("Border color", own.strokeHex, "Shared color") { string("strokeHex", it) }
+        }
+        val font: String? = own.fontName
+        val options: List<Pair<String, String>> =
+            listOf(SHARED to "Shared font", "" to "System") + names.map { it to it } + (IMPORT_FONT to "Import font…")
+        Setting("Font") {
+            Choice(if (font == null) "Shared font" else font.ifEmpty { "System" }, options) { id: String ->
+                when (id) {
+                    IMPORT_FONT -> fontPicker.launch(arrayOf("*/*"))
+                    SHARED      -> set("fontName", null)
+                    else        -> string("fontName", id)
+                }
+            }
+        }
+        extra()
+    }
+
+    fun shared(key: String): PartSize = PartSize(store = key, value = text.number(key) ?: 1.0)
+
+    key(league.id, kind, league.homeTeam) {
+        section("Title", "title", shared("textScale")) {
+            if (playerPost) {
+                val box: LookValues = text.titleItem
+                PlateEditor(box.string("plateHex"), box.string("plateBorderHex"), box.number("plateOpacity") ?: 1.0,
+                            box.number("skew") ?: 0.0, box.flag("pill") == true, box.flag("plateWide") == true,
+                            homeLogoColor(model, library, league)) { field, value ->
+                    model.edit { it.setPlayerTitleItem(league.id, field, value) }
+                }
+            }
+        }
         if (gameDay) {
-            SizeSetting("Date size", text.number("dateScale") ?: 1.0, 0.3f..2.5f, 1.0) { textNumber("dateScale", it) }
-            SizeSetting("Address size", text.number("addressScale") ?: 1.0, 0.3f..2.5f, 1.0) { textNumber("addressScale", it) }
-            SizeSetting("VS size", text.number("vsScale") ?: 1.0, 0.3f..2.5f, 1.0) { textNumber("vsScale", it) }
+            section("Date", "date", shared("dateScale"))
+            section("Time", "time", shared("dateScale"))
+            section("Address", "address", shared("addressScale"))
+            section("VS", "versus", shared("vsScale"))
+            section("Team names", "names", PartSize())
+            section("Header", "text1", PartSize())
+            section("Subtitle", "text2", PartSize())
+            section("Extra line", "text3", PartSize())
+            section("Footer", "text4", PartSize())
+            section("Extra line 2", "text5", PartSize())
         } else if (playerPost) {
-            PlayerDesign(model, library, league, names)
-        } else {
-            SizeSetting("Score size", text.number("scoreScale") ?: 1.0, 0.5f..1.0f, 1.0) { textNumber("scoreScale", it) }
+            val nameScale: Double = text.number("nameScale") ?: 1.0
+            section("First name", "first", PartSize(fallback = nameScale, range = 0.3f..1.5f))
+            section("Last name", "last", PartSize(fallback = nameScale, range = 0.3f..1.5f))
+            section("Number", "number", PartSize(range = 0.3f..1.0f)) {
+                SizeSetting("Visibility", text.number("numberOpacity") ?: 0.3, 0.05f..1.0f, 0.3) { textNumber("numberOpacity", it) }
+            }
+            section("Stat values", "value", PartSize(fallback = text.number("scoreScale") ?: 1.0, range = 0.3f..1.0f))
+            section("Stat labels", "label", PartSize(fallback = text.number("labelScale") ?: 1.0, range = 0.3f..1.5f))
+        } else if (PostComposer.logosAboveActive(library, league, kind)) {
+            section("VS", "versus", shared("vsScale"))
         }
     }
     TextButton(onClick = { model.edit { it.resetTextSettings(league.id, kind) } }) { Text("Reset all text settings") }
 }
+
+/** The own settings of one text; null = the shared setting. */
+private class PartLook(val fontName: String?, val scale: Double?, val outlined: Boolean?, val fillHex: String?,
+                       val border: Boolean?, val strokeHex: String?)
+
+/** Where the size slider of a text stores its value: in the text setting [store], or with the text itself. */
+private class PartSize(val store: String? = null, val value: Double? = null, val fallback: Double = 1.0,
+                       val range: ClosedFloatingPointRange<Float> = 0.3f..2.5f)
 
 @Composable
 internal fun Setting(label: String, content: @Composable () -> Unit) {

@@ -11,6 +11,11 @@ Native Android version of ScorePost. Kotlin, Jetpack Compose, minSdk 29.
 2. Tests: `./gradlew :core:test`
 3. Run `app` on a device.
 
+## What's New (0.20)
+- Every text can have its own size, color, outline, border and font, in all four post types (Text tab).
+- Game Day has a second extra line.
+- Game Day dates can use an own pattern and be written in English, German, Dutch, French, Spanish or Italian.
+
 ## What's New (0.19)
 - Overlays and icons can be renamed in the Library: press and hold the entry.
 - The Library remembers which sections are open.

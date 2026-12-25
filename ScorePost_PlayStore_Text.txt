@@ -8,6 +8,7 @@ ScorePost turns your photos into match day images for Instagram. Built for team 
 - Your own team logos, sponsors, overlays and fonts, organised by league
 - All Instagram formats, with a safe zone guide
 - Quick mode for game day, Design mode for everything else
+- Own size, color, border and font for every single text
 - Brighten dim gym photos with brightness and contrast
 - Photo look: black and white, color tint and colored overlay
 - Browse folders with star ratings, including camera RAW files (tested with Nikon Z9 and Sony)

@@ -192,16 +192,23 @@ fun Library.addFont(fileName: String, storedName: String): Library {
         .compact()
 }
 
-/** One setting ("fontName", "scale", "outlined") of one part of the player post; null = the shared setting. */
-fun Library.setPlayerPart(leagueId: String, part: String, field: String, value: JsonPrimitive?): Library {
+/**
+ * One setting ("fontName", "scale", "outlined", "fillHex", "border", "strokeHex") of one text of a post;
+ * null = the shared setting. Game Day keeps it with the home team, the other posts in the text settings.
+ */
+fun Library.setPartLook(leagueId: String, kind: PostKind, part: String, field: String, value: JsonPrimitive?): Library {
+    if (kind == PostKind.GAME_DAY) return setItemValue(leagueId, part, field, value)
     val league: LeagueEntry = manifest.leagues.find { it.id == leagueId } ?: return this
-    val text: JsonObject? = (decodeLooks(league)[PostKind.PLAYER.key] as? JsonObject)?.get("text") as? JsonObject
+    val text: JsonObject? = (decodeLooks(league)[kind.key] as? JsonObject)?.get("text") as? JsonObject
     val parts: MutableMap<String, JsonElement> = (text?.get("parts") as? JsonObject).orEmpty().toMutableMap()
     val own: MutableMap<String, JsonElement> = (parts[part] as? JsonObject).orEmpty().toMutableMap()
     if (value == null) own.remove(field) else own[field] = value
     if (own.isEmpty()) parts.remove(part) else parts[part] = JsonObject(own)
-    return editText(leagueId, PostKind.PLAYER, "parts", if (parts.isEmpty()) null else JsonObject(parts))
+    return editText(leagueId, kind, "parts", if (parts.isEmpty()) null else JsonObject(parts))
 }
+
+fun Library.setPlayerPart(leagueId: String, part: String, field: String, value: JsonPrimitive?): Library =
+    setPartLook(leagueId, PostKind.PLAYER, part, field, value)
 
 /** Brightness or contrast of the photo of this kind of post; 0 is not stored. [key] is "photoBrightness" or "photoContrast". */
 fun Library.setPhotoAdjust(leagueId: String, kind: PostKind, key: String, value: Double): Library {

@@ -50,6 +50,14 @@ data class PostRequest(
     val aspect    : (String) -> Double?
 )
 
+/** [base] is the edge the slot has anyway; an own setting switches it on or off or gives it another color. */
+internal fun borderColor(base: String?, border: Boolean?, own: String?, shared: String): String? = when {
+    border == true             -> own ?: shared
+    border == false            -> null
+    own != null && base != null -> own
+    else                       -> base
+}
+
 /** Port of EditorProject.variant and CanvasView for halftime, final and player; Game Day is in GameDayComposer. */
 object PostComposer {
     internal const val OUTLINE     = 0.035
@@ -178,7 +186,8 @@ object PostComposer {
         }
 
         val fill: String = text.string("fillHex") ?: "#FFFFFF"
-        val stroke: String? = if (text.bool("outline") == false) null else text.string("strokeHex") ?: "#000000"
+        val sharedStroke: String = text.string("strokeHex") ?: "#000000"
+        val stroke: String? = if (text.bool("outline") == false) null else sharedStroke
         val textFont: String = text.string("fontName") ?: ""
         val scoreFont: String = text.string("scoreFontName") ?: textFont
 
@@ -213,11 +222,13 @@ object PostComposer {
             }
         }
 
-        fun fontOf(slot: SlotKind): String = part(slot).string("fontName")
+        /* Each part can have its own look: all parts of the player post, title and "vs" of halftime and final */
+        fun own(slot: SlotKind): Node = text.child("parts").child(partKey(slot))
+        fun fontOf(slot: SlotKind): String = own(slot).string("fontName")
             ?: if (slot == SlotKind.NUMBER || slot in PlayerLayout.values) scoreFont else textFont
-
-        fun isHollow(slot: SlotKind): Boolean =
-            (if (player != null) part(slot).bool("outlined") else null) ?: (text.bool("textOutlined") == true)
+        fun isHollow(slot: SlotKind): Boolean = own(slot).bool("outlined") ?: (text.bool("textOutlined") == true)
+        fun edge(slot: Slot): String? = borderColor(if (slot.outlined) stroke else null, own(slot.kind).bool("border"),
+                                                    own(slot.kind).string("strokeHex"), sharedStroke)
 
         // All values share one size, and so do all labels
         fun sharedSize(group: List<SlotKind>): Double = slots.filter { it.kind in group && string(it.kind).isNotEmpty() }
@@ -251,8 +262,7 @@ object PostComposer {
             }
         }
 
-        /* The player post can give each part its own color */
-        fun ink(slot: SlotKind): String = (if (player != null) part(slot).string("fillHex") else null) ?: fill
+        fun ink(slot: SlotKind): String = own(slot).string("fillHex") ?: fill
         val titleItem: ItemStyle = ItemStyle.of(text.child("titleItem").json)
 
         for (slot in slots) {
@@ -280,9 +290,9 @@ object PostComposer {
                 }
                 SlotKind.TITLE, SlotKind.VERSUS -> {
                     val value: String = if (slot.kind == SlotKind.VERSUS) "vs" else look.string("title") ?: kind.defaultTitle
-                    val font: String = if (player != null) fontOf(slot.kind) else textFont
+                    val font: String = fontOf(slot.kind)
                     val color: String = ink(slot.kind)
-                    val outlineColor: String? = if (slot.outlined) stroke else null
+                    val outlineColor: String? = edge(slot)
                     if (player != null && slot.kind == SlotKind.TITLE && titleItem.needsStyledDrawing) {
                         val shown: String = if (titleItem.uppercase) value.uppercase() else value
                         items.addAll(GameDayComposer.styled(library, shown, slot.box, slot.box.height * slot.fontScale,
@@ -306,7 +316,7 @@ object PostComposer {
                     }
                     val size: Double = shrunk(value, font, wanted, slot.box.width)
                     items.add(DrawItem.Label(
-                        slot.box, value, font, size, ink(slot.kind), if (slot.outlined) stroke else null, size * OUTLINE,
+                        slot.box, value, font, size, ink(slot.kind), edge(slot), size * OUTLINE,
                         isHollow(slot.kind),
                         alpha = if (slot.kind == SlotKind.NUMBER) text.double("numberOpacity") ?: 0.3 else 1.0
                     ))
@@ -325,12 +335,22 @@ object PostComposer {
                     look.double("photoBrightness") ?: 0.0, look.double("photoContrast") ?: 0.0)
     }
 
-    /** The key of iOS for the own settings of a part of the player post. */
+    /** Logos above the scores exist only in horizontal arrangements; then there is a "vs" to design. */
+    fun logosAboveActive(library: Library, league: LeagueEntry, kind: PostKind): Boolean {
+        if (kind != PostKind.HALFTIME && kind != PostKind.FINAL) return false
+        val look: Node = Node.ofSetting(league.settings[SettingsRepair.LOOKS]).child(kind.key)
+        val orientation: Orientation = Orientation.of(overlay(library, league, kind)?.orientation ?: look.string("orientation"))
+            ?: Orientation.HORIZONTAL
+        return orientation.isHorizontal && look.bool("showLogos") != false && look.bool("logosAbove") == true
+    }
+
+    /** The key of iOS for the own settings of a part of a post. */
     private fun partKey(slot: SlotKind): String = when (slot) {
         SlotKind.TITLE         -> "title"
         SlotKind.FIRST_NAME    -> "first"
         SlotKind.LAST_NAME     -> "last"
         SlotKind.NUMBER        -> "number"
+        SlotKind.VERSUS        -> "versus"
         in PlayerLayout.values -> "value"
         in PlayerLayout.labels -> "label"
         else                   -> ""

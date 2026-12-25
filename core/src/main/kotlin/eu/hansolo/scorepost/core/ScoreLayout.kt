@@ -6,7 +6,7 @@ import kotlin.math.min
 /** Halftime and final: port of the layout engine in SampleTemplates.swift. All numbers are taken 1:1. */
 
 enum class SlotKind { HOME_LOGO, AWAY_LOGO, HOME_SCORE, AWAY_SCORE, TITLE, VERSUS, SEPARATOR, SPONSOR, SPONSOR2,
-                      DATE, TIME, ADDRESS, HOME_NAME, AWAY_NAME, TEXT1, TEXT2, TEXT3, TEXT4,
+                      DATE, TIME, ADDRESS, HOME_NAME, AWAY_NAME, TEXT1, TEXT2, TEXT3, TEXT4, TEXT5,
                       FIRST_NAME, LAST_NAME, NUMBER, VAL1, VAL2, VAL3, VAL4, VAL5, VAL6, LAB1, LAB2, LAB3, LAB4, LAB5, LAB6 }
 
 data class Slot(val kind: SlotKind, val box: Box, val fontScale: Double = 0.9, val outlined: Boolean = true)

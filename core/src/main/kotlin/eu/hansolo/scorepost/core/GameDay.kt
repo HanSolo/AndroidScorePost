@@ -27,7 +27,13 @@ data class ItemStyle(
     val iconOriginal   : Boolean = false,
     val iconAfter      : Boolean = false,
     val rules          : Boolean = false,
-    val scale          : Double  = 1.0
+    val scale          : Double  = 1.0,
+    /** Own font (PostScript name, empty = system font), null = the shared font. */
+    val fontName       : String? = null,
+    /** Outline instead of fill, and the dark edge around filled letters; null = the shared settings. */
+    val outlined       : Boolean? = null,
+    val border         : Boolean? = null,
+    val strokeHex      : String? = null
 ) {
     /** Plain texts keep the simple drawing (needsStyledRendering on iOS). */
     val needsStyledDrawing: Boolean
@@ -41,9 +47,20 @@ data class ItemStyle(
                 n.string("plateBorderHex"), n.double("plateOpacity") ?: 1.0, n.double("skew") ?: 0.0, n.bool("pill") == true,
                 n.bool("plateWide") == true, n.double("tracking") ?: 0.0, n.bool("uppercase") == true,
                 n.bool("shadow") == true, n.string("icon").orEmpty(), n.bool("iconOriginal") == true,
-                n.bool("iconAfter") == true, n.bool("rules") == true, n.double("scale") ?: 1.0
+                n.bool("iconAfter") == true, n.bool("rules") == true, n.double("scale") ?: 1.0,
+                n.string("fontName"), n.bool("outlined"), n.bool("border"), n.string("strokeHex")
             )
         }
+    }
+}
+
+/** Languages of the month and weekday names in the date. */
+enum class DateLanguage(val key: String, val title: String, val locale: Locale) {
+    EN("en", "English", Locale.US), DE("de", "German", Locale.GERMANY), NL("nl", "Dutch", Locale.forLanguageTag("nl-NL")),
+    FR("fr", "French", Locale.FRANCE), ES("es", "Spanish", Locale.forLanguageTag("es-ES")), IT("it", "Italian", Locale.ITALY);
+
+    companion object {
+        fun of(key: String?): DateLanguage = entries.find { it.key == key } ?: EN
     }
 }
 
@@ -51,9 +68,11 @@ enum class DateStyle(val key: String, private val pattern: String) {
     NUMERIC("numeric", "dd.MM.yyyy"), SHORT("short", "dd.MM."), US_NUMERIC("usNumeric", "MM/dd/yyyy"),
     US_SHORT("usShort", "MM/dd"), DAY_FIRST_SLASH("dayFirstSlash", "dd/MM/yyyy"), ISO("iso", "yyyy-MM-dd"),
     LONG("long", "MMMM d"), LONG_DAY_FIRST("longDayFirst", "d MMMM"), WEEKDAY_LONG("weekdayLong", "EEEE, MMMM d"),
-    WEEKDAY_SHORT("weekdayShort", "EEE, MMM d");
+    WEEKDAY_SHORT("weekdayShort", "EEE, MMM d"), DAY_MONTH_YEAR("dayMonthYear", "dd MMMM yyyy"),
+    MONTH_DAY_YEAR("monthDayYear", "MMMM d, yyyy");
 
-    fun format(time: ZonedDateTime): String = DateTimeFormatter.ofPattern(pattern, Locale.US).format(time)
+    fun format(time: ZonedDateTime, language: DateLanguage = DateLanguage.EN): String =
+        DateTimeFormatter.ofPattern(pattern, language.locale).format(time)
 
     companion object {
         fun of(key: String?): DateStyle = entries.find { it.key == key } ?: NUMERIC
@@ -63,10 +82,24 @@ enum class DateStyle(val key: String, private val pattern: String) {
 enum class TimeStyle(val key: String, private val pattern: String) {
     H24("h24", "HH:mm"), H12("h12", "h:mm a");
 
+    /** The time styles stay English, whatever the date language is. */
     fun format(time: ZonedDateTime): String = DateTimeFormatter.ofPattern(pattern, Locale.US).format(time)
 
     companion object {
         fun of(key: String?): TimeStyle = entries.find { it.key == key } ?: H24
+    }
+}
+
+/** An own date or time pattern; null if there is none, it is not valid or it gives nothing, so the style applies. */
+fun formatPattern(time: ZonedDateTime, pattern: String?, language: DateLanguage): String? {
+    val own: String = pattern?.trim().orEmpty()
+    if (own.isEmpty()) return null
+    return try {
+        DateTimeFormatter.ofPattern(own, language.locale).format(time).ifEmpty { null }
+    } catch (e: IllegalArgumentException) {
+        null
+    } catch (e: java.time.DateTimeException) {
+        null
     }
 }
 
@@ -164,8 +197,9 @@ internal object GameDayComposer {
         if (address) add(SlotKind.ADDRESS, Box(margin, addrY, w - 2 * margin, addrH))
 
         val lineH: Double = h * 0.04
-        val tops: List<Double> = listOf(h * 0.022, titleY + titleH + h * 0.004, min(addrY + addrH + h * 0.01, h * 0.90), h * 0.93)
-        listOf(SlotKind.TEXT1, SlotKind.TEXT2, SlotKind.TEXT3, SlotKind.TEXT4).forEachIndexed { i, kind ->
+        val belowY: Double = min(addrY + addrH + h * 0.01, h * 0.90)
+        val tops: List<Double> = listOf(h * 0.022, titleY + titleH + h * 0.004, belowY, h * 0.93, min(belowY + h * 0.054, h * 0.88))
+        listOf(SlotKind.TEXT1, SlotKind.TEXT2, SlotKind.TEXT3, SlotKind.TEXT4, SlotKind.TEXT5).forEachIndexed { i, kind ->
             if (setup.extraOn[i] && setup.extraTexts[i].isNotBlank()) add(kind, Box(margin, tops[i], w - 2 * margin, lineH))
         }
         return result
@@ -182,6 +216,7 @@ internal object GameDayComposer {
         SlotKind.TEXT2                          -> "text2"
         SlotKind.TEXT3                          -> "text3"
         SlotKind.TEXT4                          -> "text4"
+        SlotKind.TEXT5                          -> "text5"
         else                                    -> null
     }
 
@@ -272,12 +307,19 @@ internal object GameDayComposer {
 
         val font: String = text.string("fontName").orEmpty()
         val time: ZonedDateTime = gameDayTime(league)
+        val language: DateLanguage = DateLanguage.of(text.string("dateLanguage"))
+        fun fontOf(kind: SlotKind): String = itemKey(kind)?.let { setup.style(it).fontName } ?: font
         val home: TeamEntry? = league.teams.find { it.id == league.homeTeam }
         val away: TeamEntry? = league.teams.find { it.id == league.awayTeam }
         fun value(kind: SlotKind): String = when (kind) {
             SlotKind.TITLE     -> look.string("title") ?: PostKind.GAME_DAY.defaultTitle
-            SlotKind.DATE      -> setup.dateText.trim().ifEmpty { DateStyle.of(text.string("dateStyle")).format(time) }
-            SlotKind.TIME      -> setup.timeText.trim().ifEmpty { TimeStyle.of(text.string("timeStyle")).format(time) }
+            SlotKind.DATE      -> setup.dateText.trim().ifEmpty {
+                formatPattern(time, text.string("datePattern"), language)
+                    ?: DateStyle.of(text.string("dateStyle")).format(time, language)
+            }
+            SlotKind.TIME      -> setup.timeText.trim().ifEmpty {
+                formatPattern(time, text.string("timePattern"), language) ?: TimeStyle.of(text.string("timeStyle")).format(time)
+            }
             SlotKind.ADDRESS   -> setup.address
             SlotKind.HOME_NAME -> home?.name.orEmpty()
             SlotKind.AWAY_NAME -> away?.name.orEmpty()
@@ -291,6 +333,7 @@ internal object GameDayComposer {
             SlotKind.TEXT2     -> setup.extraTexts[1]
             SlotKind.TEXT3     -> setup.extraTexts[2]
             SlotKind.TEXT4     -> setup.extraTexts[3]
+            SlotKind.TEXT5     -> setup.extraTexts[4]
             else               -> ""
         }
         fun shown(kind: SlotKind, style: ItemStyle): String =
@@ -302,7 +345,7 @@ internal object GameDayComposer {
         for (slot in slots.filter { it.kind == SlotKind.HOME_NAME || it.kind == SlotKind.AWAY_NAME }) {
             val string: String = shown(slot.kind, names2)
             if (string.isEmpty()) continue
-            var wide: Double = measurer.width(string, font, 100.0) + names2.tracking * 100 * string.length + 100 * OUTLINE * 2
+            var wide: Double = measurer.width(string, fontOf(slot.kind), 100.0) + names2.tracking * 100 * string.length + 100 * OUTLINE * 2
             if (names2.plateHex != null) wide += 100.0
             if (names2.icon.isNotEmpty()) wide += 125.0
             val room: Double = if (names2.rules) slot.box.width * 0.7 else slot.box.width
@@ -310,7 +353,8 @@ internal object GameDayComposer {
         }
 
         val fill: String = text.string("fillHex") ?: "#FFFFFF"
-        val stroke: String? = if (text.bool("outline") == false) null else text.string("strokeHex") ?: "#000000"
+        val sharedStroke: String = text.string("strokeHex") ?: "#000000"
+        val stroke: String? = if (text.bool("outline") == false) null else sharedStroke
         val items: MutableList<DrawItem> = mutableListOf()
         if (custom != null) {
             library.fileName(custom.file)?.let { items.add(DrawItem.Overlay(it)) }
@@ -343,10 +387,12 @@ internal object GameDayComposer {
                     if (string.isBlank()) continue
                     val isName: Boolean = slot.kind == SlotKind.HOME_NAME || slot.kind == SlotKind.AWAY_NAME
                     val size: Double = if (isName && nameSize < Double.MAX_VALUE) nameSize else slot.box.height * slot.fontScale
-                    val look2 = TextLook(font, style.fillHex ?: fill, if (slot.outlined) stroke else null,
-                                         text.bool("textOutlined") == true, style)
+                    val own: String = fontOf(slot.kind)
+                    val edge: String? = borderColor(if (slot.outlined) stroke else null, style.border, style.strokeHex, sharedStroke)
+                    val look2 = TextLook(own, style.fillHex ?: fill, edge,
+                                         style.outlined ?: (text.bool("textOutlined") == true), style)
                     val rows: Pair<String, String>? = if (slot.kind != SlotKind.ADDRESS) null else {
-                        val natural: Double = measurer.width(string, font, size)
+                        val natural: Double = measurer.width(string, own, size)
                         if (natural > 0 && slot.box.width / natural < 0.7) splitAddress(string) else null
                     }
                     if (rows == null) {

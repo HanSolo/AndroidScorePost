@@ -190,6 +190,7 @@ fun movableLabel(name: String): String {
         "text2"     -> "Subtitle"
         "text3"     -> "Extra line"
         "text4"     -> "Footer"
+        "text5"     -> "Extra line 2"
         "homeLogo"  -> "Home logo"
         "awayLogo"  -> "Away logo"
         "homeScore" -> "Home score"
