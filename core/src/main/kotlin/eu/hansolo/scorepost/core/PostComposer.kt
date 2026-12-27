@@ -23,7 +23,25 @@ sealed interface DrawItem {
                      val outlineColor: String?, val outline: Double, val hollow: Boolean,
                      /** Extra space after each letter, in pixels. */
                      val tracking: Double = 0.0, val shadow: Boolean = false, val alpha: Double = 1.0,
-                     val glow: Glow? = null) : DrawItem
+                     val glow: Glow? = null,
+                     /** Vertical gradient in the fill from the top of the digits to the baseline. null = plain. */
+                     val shade: Shade? = null) : DrawItem
+    /** Light at the top, [Label.color] in the middle, dark at the bottom; [light] and [dark] are "#RRGGBB". */
+    data class Shade(val light: String, val dark: String) {
+        companion object {
+            /** [amount]: how far the ends move from [color] towards white and black. */
+            fun of(color: String, amount: Double): Shade? {
+                val rgb: String = color.removePrefix("#")
+                val value: Int = rgb.take(6).toIntOrNull(16)?.takeIf { rgb.length == 6 || rgb.length == 8 } ?: return null
+                val t: Double = amount.coerceIn(0.0, 1.0)
+                fun mix(target: Int): String = "#" + listOf(16, 8, 0).joinToString("") { shift: Int ->
+                    val part: Int = (value shr shift) and 0xFF
+                    "%02X".format(Math.round(part + (target - part) * t).toInt())
+                }
+                return Shade(mix(255), mix(0))
+            }
+        }
+    }
     /** A soft halo behind a score: three blurred layers of [color] without offset. [radius] is that of iOS. */
     data class Glow(val color: String, val radius: Double, val spread: Double, val strength: Double) {
         /** Radius and opacity of each layer, the tightest first. */
@@ -347,8 +365,11 @@ object PostComposer {
                                       (text.double("scoreGlowSpread") ?: 1.0).coerceIn(0.2, 2.0),
                                       (text.double("scoreGlowOpacity") ?: 0.6).coerceIn(0.05, 1.0))
                     }
+                    val graded: Boolean = text.bool(if (home) "homeScoreGradient" else "awayScoreGradient") == true
+                    val shade: DrawItem.Shade? =
+                        if (graded && !hollow) DrawItem.Shade.of(color, text.double("scoreGradientAmount") ?: 0.4) else null
                     items.add(DrawItem.Label(slot.box, scores[if (home) 0 else 1], scoreFont, scoreSize, color,
-                                             outlineColor, scoreSize * OUTLINE, hollow, glow = glow))
+                                             outlineColor, scoreSize * OUTLINE, hollow, glow = glow, shade = shade))
                 }
                 SlotKind.TITLE, SlotKind.VERSUS -> {
                     val value: String = if (slot.kind == SlotKind.VERSUS) "vs" else title

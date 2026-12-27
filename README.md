@@ -11,6 +11,9 @@ Native Android version of ScorePost. Kotlin, Jetpack Compose, minSdk 29.
 2. Tests: `./gradlew :core:test`
 3. Run `app` on a device.
 
+## What's New (0.24)
+- Each score can have a gradient: lighter at the top and darker at the bottom, with a shared strength (Text tab).
+
 ## What's New (0.23)
 - Home and away logo can be sized on their own (Layout).
 - Each score can glow in its own color, with sliders for size, spread and strength (Text tab).

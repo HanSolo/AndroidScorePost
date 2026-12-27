@@ -8,7 +8,6 @@ import eu.hansolo.scorepost.core.setLookFlag
 import eu.hansolo.scorepost.core.lookValues
 import eu.hansolo.scorepost.core.LookValues
 import eu.hansolo.scorepost.core.LogoSize
-import eu.hansolo.scorepost.core.setLogoScale
 import androidx.compose.runtime.key
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -54,6 +53,7 @@ import eu.hansolo.scorepost.core.PostKind
 import eu.hansolo.scorepost.core.deleteOverlay
 import eu.hansolo.scorepost.core.layoutSettings
 import eu.hansolo.scorepost.core.setDim
+import eu.hansolo.scorepost.core.setLogoScale
 import eu.hansolo.scorepost.core.setOrientation
 import eu.hansolo.scorepost.core.setShowTitle
 import eu.hansolo.scorepost.core.useBuiltInOverlay

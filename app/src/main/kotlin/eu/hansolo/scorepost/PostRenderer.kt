@@ -8,6 +8,7 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
@@ -221,7 +222,19 @@ object PostRenderer {
         paint.style = Paint.Style.FILL
         shadow(item.outlineColor == null)
         paint.color = parse(item.color, item.alpha)
+        item.shade?.let { shade: DrawItem.Shade ->
+            // From the top of the digits to the baseline, not over the whole line box
+            val bounds: Rect = Rect()
+            paint.getTextBounds("H", 0, 1, bounds)
+            val height: Float = item.box.height.toFloat()
+            val top: Float = (baseline - bounds.height()).coerceIn(item.box.y.toFloat(), item.box.y.toFloat() + 0.98f * height)
+            val bottom: Float = baseline.coerceIn(top + 0.01f * height, max(item.box.bottom.toFloat(), top + 0.01f * height))
+            paint.shader = LinearGradient(0f, top, 0f, bottom,
+                                          intArrayOf(parse(shade.light), parse(item.color), parse(shade.dark)),
+                                          floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
+        }
         canvas.drawText(item.text, x, baseline, paint)
+        paint.shader = null
     }
 
     private fun imagePaint(mono: Boolean = false): Paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {

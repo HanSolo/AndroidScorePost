@@ -156,6 +156,16 @@ fun TextPanel(model: LibraryViewModel, library: Library, league: LeagueEntry, ki
             Toggle("$side glow", glow != null) { on: Boolean -> textString(field, if (on) DEFAULT_GLOW else null) }
             if (glow != null) ColorSetting("$side glow color", glow, "Orange red") { textString(field, it ?: DEFAULT_GLOW) }
         }
+        // Gradient in the digits: lighter at the top, darker at the bottom; the strength is shared
+        val homeGraded: Boolean = text.flag("homeScoreGradient") == true
+        val awayGraded: Boolean = text.flag("awayScoreGradient") == true
+        Toggle("Home gradient", homeGraded) { textFlag("homeScoreGradient", it) }
+        Toggle("Away gradient", awayGraded) { textFlag("awayScoreGradient", it) }
+        if (homeGraded || awayGraded) {
+            key(league.id, kind) {
+                SizeSetting("Gradient", text.number("scoreGradientAmount") ?: 0.4, 0.1f..0.8f, 0.4) { textNumber("scoreGradientAmount", it) }
+            }
+        }
         if (text.string("homeScoreGlowHex") != null || text.string("awayScoreGlowHex") != null) {
             key(league.id, kind) {
                 SizeSetting("Glow size", text.number("scoreGlowSize") ?: 1.0, 0.3f..2.0f, 1.0) { textNumber("scoreGlowSize", it) }
