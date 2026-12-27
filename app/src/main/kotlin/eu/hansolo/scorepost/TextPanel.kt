@@ -73,6 +73,7 @@ private const val DEFAULT: String = "default"
 private const val SYSTEM: String = "system"
 private const val IMPORT_FONT: String = "import"
 private const val SHARED: String = "shared"
+private const val DEFAULT_GLOW: String = "#FF3B1F"
 
 private val SWATCHES: List<String> = listOf(
     "#FFFFFF", "#000000", "#FFE600", "#F26B21", "#E10600",
@@ -148,6 +149,19 @@ fun TextPanel(model: LibraryViewModel, library: Library, league: LeagueEntry, ki
         } else {
             Toggle("Home score as outline only", text.flag("homeScoreOutlined") == true) { textFlag("homeScoreOutlined", it) }
             Toggle("Away score as outline only", text.flag("awayScoreOutlined") == true) { textFlag("awayScoreOutlined", it) }
+        }
+        // Glow: a soft colored halo, each score on its own; size, spread and strength are shared
+        listOf("homeScoreGlowHex" to "Home", "awayScoreGlowHex" to "Away").forEach { (field, side) ->
+            val glow: String? = text.string(field)
+            Toggle("$side glow", glow != null) { on: Boolean -> textString(field, if (on) DEFAULT_GLOW else null) }
+            if (glow != null) ColorSetting("$side glow color", glow, "Orange red") { textString(field, it ?: DEFAULT_GLOW) }
+        }
+        if (text.string("homeScoreGlowHex") != null || text.string("awayScoreGlowHex") != null) {
+            key(league.id, kind) {
+                SizeSetting("Glow size", text.number("scoreGlowSize") ?: 1.0, 0.3f..2.0f, 1.0) { textNumber("scoreGlowSize", it) }
+                SizeSetting("Spread", text.number("scoreGlowSpread") ?: 1.0, 0.2f..2.0f, 1.0) { textNumber("scoreGlowSpread", it) }
+                SizeSetting("Strength", text.number("scoreGlowOpacity") ?: 0.6, 0.1f..1.0f, 0.6) { textNumber("scoreGlowOpacity", it) }
+            }
         }
         key(league.id, kind) {
             SizeSetting("Score size", text.number("scoreScale") ?: 1.0, 0.5f..1.0f, 1.0) { textNumber("scoreScale", it) }

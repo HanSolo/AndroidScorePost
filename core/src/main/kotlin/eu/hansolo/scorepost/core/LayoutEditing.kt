@@ -164,6 +164,9 @@ fun Library.setLookString(leagueId: String, kind: PostKind, key: String, value: 
 fun Library.setLookFlag(leagueId: String, kind: PostKind, key: String, value: Boolean): Library =
     editLook(leagueId, kind, mapOf(key to JsonPrimitive(value)))
 
+fun Library.setLogoScale(leagueId: String, kind: PostKind, field: String, value: Double): Library =
+    editLook(leagueId, kind, mapOf(field to if (kotlin.math.abs(value - 1.0) < 0.005) null else JsonPrimitive(value)))
+
 fun Library.setLookNumber(leagueId: String, kind: PostKind, key: String, value: Double): Library =
     editLook(leagueId, kind, mapOf(key to JsonPrimitive(value)))
 

@@ -25,6 +25,8 @@ import kotlin.math.roundToInt
 /** A post together with everything needed to draw it. */
 class Scene(val post: Post, val images: Map<String, Bitmap>, val photo: Bitmap?, val backdrop: Bitmap?, val fonts: Fonts)
 
+private const val GLOW_RADIUS: Double = 1.7
+
 /** The only drawing code: the preview and the exported image both use it, in canvas pixels. */
 object PostRenderer {
 
@@ -185,6 +187,20 @@ object PostRenderer {
         val x: Float = item.box.midX.toFloat()
         val metrics: Paint.FontMetrics = paint.fontMetrics
         val baseline: Float = item.box.midY.toFloat() - (metrics.ascent + metrics.descent) / 2
+        // The glow lies behind everything of the text; its shape is covered by the text drawn afterwards
+        item.glow?.let { glow: DrawItem.Glow ->
+            paint.style = if (item.hollow) Paint.Style.STROKE else Paint.Style.FILL_AND_STROKE
+            paint.strokeJoin = Paint.Join.ROUND
+            paint.strokeWidth = if (item.hollow) max(1.5, item.size * 0.045).toFloat()
+                                else if (item.outlineColor != null) (2 * item.outline).toFloat() else 0f
+            paint.color = parse(glow.color)
+            glow.layers.asReversed().forEach { (radius: Double, opacity: Double) ->
+                // Android takes a blur radius, about 1.7 times the value iOS uses for the same softness
+                paint.setShadowLayer(max(0.5, radius * GLOW_RADIUS).toFloat(), 0f, 0f, parse(glow.color, opacity))
+                canvas.drawText(item.text, x, baseline, paint)
+            }
+            paint.clearShadowLayer()
+        }
         if (item.hollow) {
             paint.style = Paint.Style.STROKE
             paint.strokeJoin = Paint.Join.ROUND

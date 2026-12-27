@@ -213,4 +213,33 @@ class ParityTest {
         val turned: DrawItem.Turned = lib.compose(PostKind.GAME_DAY).items.filterIsInstance<DrawItem.Turned>().single()
         assertEquals("Subtitle", turned.items.filterIsInstance<DrawItem.Label>().single().text)
     }
+
+    @Test
+    fun homeAndAwayLogoHaveTheirOwnSize() {
+        fun box(lib: Library, kind: SlotKind): Box = lib.compose(PostKind.FINAL).slots.first { it.kind == kind }.box
+        val start: Library = library()
+        val bigger: Library = start.setLogoScale("L", PostKind.FINAL, "homeLogoScale", 1.5)
+        val before: Box = box(start, SlotKind.HOME_LOGO)
+        val after: Box = box(bigger, SlotKind.HOME_LOGO)
+        assertEquals(before.width * 1.5, after.width, 0.001)
+        assertEquals(before.midX, after.midX, 0.001)
+        assertEquals(before.midY, after.midY, 0.001)
+        assertEquals(box(start, SlotKind.AWAY_LOGO).width, box(bigger, SlotKind.AWAY_LOGO).width, 0.001)
+    }
+
+    @Test
+    fun eachScoreCanGlow() {
+        val lib: Library = library().setTextString("L", PostKind.FINAL, "homeScoreGlowHex", "#FF3B1F")
+        val glows: List<DrawItem.Glow> = lib.compose(PostKind.FINAL).items.filterIsInstance<DrawItem.Label>().mapNotNull { it.glow }
+        val glow: DrawItem.Glow = glows.single()
+        assertEquals(0.6, glow.strength, 0.001)
+        assertEquals(glow.radius * 4.0, glow.layers.last().first, 0.001)
+    }
+
+    @Test
+    fun logoSizeAlsoWorksOnGameDay() {
+        fun width(lib: Library): Double = lib.compose(PostKind.GAME_DAY).slots.first { it.kind == SlotKind.AWAY_LOGO }.box.width
+        val start: Library = library()
+        assertEquals(width(start) * 0.5, width(start.setLogoScale("L", PostKind.GAME_DAY, "awayLogoScale", 0.5)), 0.001)
+    }
 }

@@ -22,7 +22,15 @@ sealed interface DrawItem {
     data class Label(val box: Box, val text: String, val font: String, val size: Double, val color: String,
                      val outlineColor: String?, val outline: Double, val hollow: Boolean,
                      /** Extra space after each letter, in pixels. */
-                     val tracking: Double = 0.0, val shadow: Boolean = false, val alpha: Double = 1.0) : DrawItem
+                     val tracking: Double = 0.0, val shadow: Boolean = false, val alpha: Double = 1.0,
+                     val glow: Glow? = null) : DrawItem
+    /** A soft halo behind a score: three blurred layers of [color] without offset. [radius] is that of iOS. */
+    data class Glow(val color: String, val radius: Double, val spread: Double, val strength: Double) {
+        /** Radius and opacity of each layer, the tightest first. */
+        val layers: List<Pair<Double, Double>>
+            get() = listOf(radius to strength, radius * (1 + 1.2 * spread) to strength * 0.8,
+                           radius * (1 + 3 * spread) to strength * 0.55)
+    }
     /** Items drawn rotated by [turns] quarter turns clockwise around [x], [y]. */
     data class Turned(val x: Double, val y: Double, val turns: Int, val items: List<DrawItem>) : DrawItem
     /** The shape behind a Game Day text: a parallelogram ([slant] pixels) or a pill. */
@@ -51,6 +59,17 @@ data class PostRequest(
     /** Width / height of a stored image, needed for sponsor logos. */
     val aspect    : (String) -> Double?
 )
+
+/** Home and away logo can each be bigger or smaller: the frame keeps its center. */
+internal fun logoScaled(box: Box, kind: SlotKind, look: Node): Box {
+    val stored: Double? = when (kind) {
+        SlotKind.HOME_LOGO -> look.double("homeLogoScale")
+        SlotKind.AWAY_LOGO -> look.double("awayLogoScale")
+        else               -> null
+    }
+    val factor: Double = (stored ?: 1.0).coerceIn(0.4, 1.6)
+    return Box(box.midX - box.width * factor / 2, box.midY - box.height * factor / 2, box.width * factor, box.height * factor)
+}
 
 /** Quarter turns clockwise, 0 to 3. */
 internal fun quarterTurns(stored: Int?): Int = (((stored ?: 0) % 4) + 4) % 4
@@ -178,7 +197,7 @@ object PostComposer {
             val dy: Double = offset.double("dy") ?: 0.0
             val cx: Double = if (whole) limit(dx, -r.x, 1 - r.right) else limit(dx, 0.05 - r.midX, 0.95 - r.midX)
             val cy: Double = if (whole) limit(dy, -r.y, 1 - r.bottom) else limit(dy, 0.03 - r.midY, 0.97 - r.midY)
-            slot.copy(box = slot.box.moved(cx * format.width, cy * format.height))
+            slot.copy(box = logoScaled(slot.box.moved(cx * format.width, cy * format.height), slot.kind, look))
         }
 
         // Text sizes
@@ -323,8 +342,13 @@ object PostComposer {
                         items.add(DrawItem.Fill(Box(slot.box.midX - width / 2, slot.box.midY - height / 2, width, height), boxColor))
                     }
                     val outlineColor: String? = if (hasScoreBox) null else stroke
+                    val glow: DrawItem.Glow? = text.string(if (home) "homeScoreGlowHex" else "awayScoreGlowHex")?.let { hex ->
+                        DrawItem.Glow(hex, scoreSize * 0.07 * (text.double("scoreGlowSize") ?: 1.0),
+                                      (text.double("scoreGlowSpread") ?: 1.0).coerceIn(0.2, 2.0),
+                                      (text.double("scoreGlowOpacity") ?: 0.6).coerceIn(0.05, 1.0))
+                    }
                     items.add(DrawItem.Label(slot.box, scores[if (home) 0 else 1], scoreFont, scoreSize, color,
-                                             outlineColor, scoreSize * OUTLINE, hollow))
+                                             outlineColor, scoreSize * OUTLINE, hollow, glow = glow))
                 }
                 SlotKind.TITLE, SlotKind.VERSUS -> {
                     val value: String = if (slot.kind == SlotKind.VERSUS) "vs" else title

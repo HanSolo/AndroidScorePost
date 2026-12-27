@@ -150,6 +150,7 @@ fun GameDayLayout(model: LibraryViewModel, league: LeagueEntry) {
                 model.edit { it.setLookString(league.id, PostKind.GAME_DAY, "logoSize", id) }
             }
         }
+        LogoScales(model, league, PostKind.GAME_DAY, look)
     }
     Toggle("Logos stacked", setup.logosVertical) { value: Boolean ->
         model.edit { it.setGameDayFlag(league.id, "logosVertical", value) }

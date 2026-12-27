@@ -8,6 +8,7 @@ import eu.hansolo.scorepost.core.setLookFlag
 import eu.hansolo.scorepost.core.lookValues
 import eu.hansolo.scorepost.core.LookValues
 import eu.hansolo.scorepost.core.LogoSize
+import eu.hansolo.scorepost.core.setLogoScale
 import androidx.compose.runtime.key
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -162,6 +163,7 @@ private fun ScoreLayout(model: LibraryViewModel, league: LeagueEntry, kind: Post
                 model.edit { it.setLookString(league.id, kind, "logoSize", id) }
             }
         }
+        LogoScales(model, league, kind, look)
         Toggle("Logos above scores (horizontal)", look.flag("logosAbove") == true) { flag("logosAbove", it) }
     }
     Toggle("Line between scores", look.flag("separator") ?: (kind == PostKind.FINAL)) { flag("separator", it) }
@@ -262,4 +264,16 @@ fun OverlayDialog(initial: OverlayDraft, onSave: (OverlayDraft) -> Unit, onClose
         },
         dismissButton    = { TextButton(onClick = onClose) { Text("Cancel") } }
     )
+}
+
+/** Each logo on its own, on top of the logo size; 100 % is not stored. */
+@Composable
+internal fun LogoScales(model: LibraryViewModel, league: LeagueEntry, kind: PostKind, look: LookValues) {
+    key(league.id, kind) {
+        listOf("homeLogoScale" to "Home logo", "awayLogoScale" to "Away logo").forEach { (field, label) ->
+            SizeSetting(label, look.number(field) ?: 1.0, 0.4f..1.6f, 1.0) { value: Double ->
+                model.edit { it.setLogoScale(league.id, kind, field, value) }
+            }
+        }
+    }
 }

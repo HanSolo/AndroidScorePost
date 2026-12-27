@@ -305,7 +305,7 @@ internal object GameDayComposer {
                 box = Box(box.midX - width / 2, box.midY - height / 2, width, height)
             }
             itemKey(slot.kind)?.let { scale *= setup.style(it).scale }
-            slot.copy(box = box, fontScale = scale)
+            slot.copy(box = logoScaled(box, slot.kind, look), fontScale = scale)
         }
 
         val font: String = text.string("fontName").orEmpty()
