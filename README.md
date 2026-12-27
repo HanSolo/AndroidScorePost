@@ -11,6 +11,14 @@ Native Android version of ScorePost. Kotlin, Jetpack Compose, minSdk 29.
 2. Tests: `./gradlew :core:test`
 3. Run `app` on a device.
 
+## What's New (0.26)
+- New layout with four tabs: **Photo**, **Match**, **Style** and **Elements**. Quick mode shows Photo and Match. Settings are behind the gear button.
+- **Match** has everything that changes from game to game: teams (with a swap button), scores with large plus and minus buttons, title, player or Game Day details, and "Continue as Final" after halftime.
+- **Style** has the look of the whole post: looks, overlay and format, arrangement, logos, sponsors and photo look.
+- **Elements**: tap a text, score, logo or sponsor in the preview to change just that one. With nothing selected you set what all texts share.
+- **My looks**: save the look of a post and apply it again later. **Copy style to** puts it on another kind of post.
+- **Undo and redo** for changes to looks, positions and Game Day texts, and **Hold to compare** to see the plain photo.
+
 ## What's New (0.25)
 - Scores can be made much smaller: the "Score size" slider now starts at 20 % instead of 50 %.
 

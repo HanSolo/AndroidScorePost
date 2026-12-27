@@ -34,14 +34,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -55,14 +54,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import eu.hansolo.scorepost.core.CanvasFormat
 import eu.hansolo.scorepost.core.LeagueEntry
 import eu.hansolo.scorepost.core.Library
 import eu.hansolo.scorepost.core.PhotoTransform
 import eu.hansolo.scorepost.core.PostKind
-import eu.hansolo.scorepost.core.TeamEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -107,16 +104,18 @@ fun EditorScreen(library: LibraryViewModel, editor: EditorViewModel) {
         OverlayDialog(draft, { library.saveOverlay(it, league.id, editor.kind) }, { library.overlayDraft = null })
     }
 
-    // Quick: photo, match and settings. Design: everything, and the Design tab only for Game Day.
-    val panels: List<String> = when {
-        !editor.designMode               -> listOf("Photo", "Match", "Settings")
-        editor.kind == PostKind.GAME_DAY -> listOf("Photo", "Match", "Layout", "Text", "Design", "Settings")
-        else                             -> listOf("Photo", "Match", "Layout", "Text", "Settings")
-    }
+    // Quick: photo and match. Design: everything.
+    val panels: List<String> = if (editor.designMode) listOf("Photo", "Match", "Style", "Elements") else listOf("Photo", "Match")
     val panel: String = if (chosenPanel in panels) chosenPanel else "Photo"
-    // On Layout and Design the preview moves texts and logos instead of the photo
-    val moving: Boolean = panel == "Layout" || panel == "Design"
+    // On Style and Elements the preview moves texts and logos instead of the photo
+    val moving: Boolean = panel == "Style" || panel == "Elements"
     LaunchedEffect(league.id, editor.kind, moving) { editor.selected = null }
+    // Tapping an item while the Style tab is open: its settings are on the Elements tab
+    LaunchedEffect(editor.selected) {
+        if (editor.selected != null && panel == "Style") chosenPanel = "Elements"
+    }
+    var settings: Boolean by rememberSaveable { mutableStateOf(false) }
+    if (settings) SettingsDialog(editor, scene?.post?.format) { settings = false }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -127,26 +126,23 @@ fun EditorScreen(library: LibraryViewModel, editor: EditorViewModel) {
                 FilterChip(selected = editor.designMode == design, onClick = { editor.chooseDesignMode(design) },
                            label = { Text(label) })
             }
+            TextButton(onClick = { settings = true }, modifier = Modifier.semantics { contentDescription = "Settings" }) {
+                Text("⚙", style = MaterialTheme.typography.titleLarge)
+            }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PostKind.entries.forEach { kind ->
                 FilterChip(selected = editor.kind == kind, onClick = { editor.kind = kind },
-                           label = {
-                               Text(when (kind) {
-                                   PostKind.HALFTIME -> "Halftime"
-                                   PostKind.FINAL    -> "Final"
-                                   PostKind.GAME_DAY -> "Game Day"
-                                   PostKind.PLAYER   -> "Player"
-                               })
-                           })
+                           label = { Text(kind.title) })
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             scene?.let { drawn: Scene ->
-                if (moving) MovePreview(drawn, inputs, target, library, content, league, editor)
+                if (moving && !editor.comparing) MovePreview(drawn, inputs, target, library, content, league, editor)
                 else Preview(drawn, inputs, target, editor.safeZone, editor)
             }
         }
+        if (editor.designMode) EditBar(library, league, editor)
         if (moving) scene?.let { SelectionBar(it, target, library, content, league, editor) }
         editor.photoNote(target)?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
@@ -157,35 +153,20 @@ fun EditorScreen(library: LibraryViewModel, editor: EditorViewModel) {
         // A fixed height, so the preview does not jump when the panel changes
         val tablet: Boolean = LocalConfiguration.current.smallestScreenWidthDp >= 600
         val heights: List<Int> = if (tablet) listOf(220, 380, 540) else listOf(220, 300, 380)
-        key(panel, editor.kind) {
+        // Undo and redo start the fields over, so they show the restored texts
+        key(panel, editor.kind, library.restores) {
             Column(Modifier.height(heights[editor.panelSize].dp).verticalScroll(rememberScrollState()),
                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 when (panel) {
-                    "Photo"    -> PhotoPanel(library, content, league, target, editor, onPick = {
+                    "Photo"    -> PhotoPanel(library, league, target, editor, onPick = {
                                       photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                   }, onBrowse = { browsing = true })
-                    "Layout"   -> LayoutPanel(library, content, league, target, scene?.post?.format ?: inputs.format, editor)
-                    "Text"     -> TextPanel(library, content, league, editor.kind)
-                    "Design"   -> {
-                        GameDayText(library, league)
-                        GameDayDesign(library, content, league)
+                    "Style"    -> StylePanel(library, content, league, target, scene?.post?.format ?: inputs.format, editor)
+                    "Elements" -> {
+                        val picked: String? = scene?.post?.movables?.find { it.name == editor.selected }?.name?.substringBefore('|')
+                        ElementsPanel(library, content, league, target, editor, picked)
                     }
-                    "Settings" -> SettingsPanel(editor, scene?.post?.format)
-                    else       -> {
-                        TitleField(library, content, league, editor.kind)
-                        if (editor.kind == PostKind.PLAYER) {
-                            PlayerMatch(library, league)
-                        } else if (editor.kind == PostKind.GAME_DAY) {
-                            GameDayMatch(library, league)
-                        } else {
-                            TeamRow("Home", league, league.homeTeam, inputs.homeScore,
-                                    { id -> library.chooseTeams(league.id, id, league.awayTeam) },
-                                    { editor.setScores(target, it, inputs.awayScore) })
-                            TeamRow("Away", league, league.awayTeam, inputs.awayScore,
-                                    { id -> library.chooseTeams(league.id, league.homeTeam, id) },
-                                    { editor.setScores(target, inputs.homeScore, it) })
-                        }
-                    }
+                    else       -> MatchPanel(library, content, league, target, inputs, editor)
                 }
             }
         }
@@ -231,14 +212,52 @@ private fun PanelGrip(editor: EditorViewModel) {
     }
 }
 
+/** Settings that are not about one post: safe zone and the file format of the export. */
 @Composable
-private fun SettingsPanel(editor: EditorViewModel, format: CanvasFormat?) {
-    Toggle("Instagram safe zone", editor.safeZone) { editor.chooseSafeZone(it) }
-    if (editor.safeZone && format == CanvasFormat.PORTRAIT_3X4) {
-        Text("Nothing is cut off at 3:4.", style = MaterialTheme.typography.bodySmall)
+private fun SettingsDialog(editor: EditorViewModel, format: CanvasFormat?, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title            = { Text("Settings") },
+        text             = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Toggle("Instagram safe zone", editor.safeZone) { editor.chooseSafeZone(it) }
+                if (editor.safeZone && format == CanvasFormat.PORTRAIT_3X4) {
+                    Text("Nothing is cut off at 3:4.", style = MaterialTheme.typography.bodySmall)
+                }
+                Toggle("Export as JPEG (otherwise PNG)", editor.jpeg) { editor.chooseJpeg(it) }
+                Text("Save stores the image in Pictures/ScorePost.", style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton    = { TextButton(onClick = onClose) { Text("Done") } }
+    )
+}
+
+/** Undo, redo and "hold to compare", which shows the photo alone while the finger stays on it. */
+@Composable
+private fun EditBar(library: LibraryViewModel, league: LeagueEntry, editor: EditorViewModel) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = { library.undo(league.id) }, enabled = library.canUndo(league.id),
+                   modifier = Modifier.semantics { contentDescription = "Undo" }) { Text("↶ Undo") }
+        TextButton(onClick = { library.redo(league.id) }, enabled = library.canRedo(league.id),
+                   modifier = Modifier.semantics { contentDescription = "Redo" }) { Text("↷ Redo") }
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+            Text(if (editor.comparing) "Original" else "Hold to compare",
+                 style = MaterialTheme.typography.labelLarge,
+                 modifier = Modifier
+                     .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp))
+                     .pointerInput(Unit) {
+                         detectTapGestures(onPress = {
+                             editor.comparing = true
+                             try {
+                                 tryAwaitRelease()
+                             } finally {
+                                 editor.comparing = false
+                             }
+                         })
+                     }
+                     .padding(horizontal = 12.dp, vertical = 8.dp))
+        }
     }
-    Toggle("Export as JPEG (otherwise PNG)", editor.jpeg) { editor.chooseJpeg(it) }
-    Text("Save stores the image in Pictures/ScorePost.", style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
@@ -266,31 +285,10 @@ private fun Preview(scene: Scene, inputs: Inputs, target: Target, safeZone: Bool
             val native: android.graphics.Canvas = canvas.nativeCanvas
             native.save()
             native.scale(size.width / format.width, size.height / format.height)
-            PostRenderer.draw(native, scene, inputs.transform)
+            PostRenderer.draw(native, scene, inputs.transform, editor.comparing)
             native.restore()
         }
         if (safeZone) drawSafeZone(format)
-    }
-}
-
-@Composable
-private fun TeamRow(label: String, league: LeagueEntry, teamId: String?, score: Int,
-                    onTeam: (String) -> Unit, onScore: (Int) -> Unit) {
-    val teams: List<TeamEntry> = league.teams.sortedBy { it.name.lowercase() }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(Modifier.weight(1f)) {
-            Choice(teams.find { it.id == teamId }?.name ?: "$label team", teams.map { it.id to "${it.name} (${it.city})" }, onTeam)
-        }
-        TextButton(onClick = { onScore(score - 1) }) { Text("−") }
-        OutlinedTextField(
-            value           = if (score == 0) "" else score.toString(),
-            onValueChange   = { text -> onScore(text.filter { it.isDigit() }.take(3).toIntOrNull() ?: 0) },
-            placeholder     = { Text("0") },
-            singleLine      = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, autoCorrectEnabled = false),
-            modifier        = Modifier.width(80.dp)
-        )
-        TextButton(onClick = { onScore(score + 1) }) { Text("+") }
     }
 }
 

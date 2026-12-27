@@ -31,7 +31,7 @@ private const val GLOW_RADIUS: Double = 1.7
 /** The only drawing code: the preview and the exported image both use it, in canvas pixels. */
 object PostRenderer {
 
-    fun draw(canvas: Canvas, scene: Scene, transform: PhotoTransform) {
+    fun draw(canvas: Canvas, scene: Scene, transform: PhotoTransform, photoOnly: Boolean = false) {
         val post: Post = scene.post
         val width: Float = post.format.width.toFloat()
         val height: Float = post.format.height.toFloat()
@@ -39,7 +39,7 @@ object PostRenderer {
         canvas.save()
         canvas.clipRect(full)
         drawPhoto(canvas, scene, transform, full)
-        post.items.forEach { drawItem(canvas, scene, it, full) }
+        if (!photoOnly) post.items.forEach { drawItem(canvas, scene, it, full) }
         canvas.restore()
     }
 

@@ -7,6 +7,7 @@ import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
@@ -17,6 +18,14 @@ import androidx.lifecycle.viewModelScope
 import eu.hansolo.scorepost.core.CanvasFormat
 import eu.hansolo.scorepost.core.FontName
 import eu.hansolo.scorepost.core.addFont
+import eu.hansolo.scorepost.core.SavedLook
+import eu.hansolo.scorepost.core.StyleHistory
+import eu.hansolo.scorepost.core.StyleSnapshot
+import eu.hansolo.scorepost.core.captureLook
+import eu.hansolo.scorepost.core.restoreStyle
+import eu.hansolo.scorepost.core.savedLooksOf
+import eu.hansolo.scorepost.core.styleSnapshot
+import eu.hansolo.scorepost.core.toJsonText
 import eu.hansolo.scorepost.core.addSponsor
 import eu.hansolo.scorepost.core.ImportResult
 import eu.hansolo.scorepost.core.Orientation
@@ -90,6 +99,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         File(getApplication<Application>().filesDir, "photos").listFiles()
             ?.filter { it.name.startsWith("$id.") }
             ?.forEach { it.delete() }
+        preferences.edit().remove("savedLooks.$id").apply()
         change { it.deleteLeague(id) }
     }
 
@@ -148,6 +158,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         val pack: ScorePostPackage = pendingImport ?: return
         pendingImport = null
         mutate { current ->
+            history.clear()
             val result: ImportResult = LibraryImport(current, pack, overwrite, store::read).run()
             store.save(result.library, result.newFiles)
             message = result.report.text()
@@ -187,8 +198,63 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    /** A layout change from the Post screen. */
-    fun edit(layoutChange: (Library) -> Library) = change(layoutChange)
+    private val history = StyleHistory()
+    private var historyVersion: Int by mutableStateOf(0)
+    private var looksVersion: Int by mutableStateOf(0)
+
+    /** Counts up with every undo and redo, so text fields take over the restored texts. */
+    var restores: Int by mutableStateOf(0)
+        private set
+
+    /** A change from the Post screen; changes of the look can be undone. */
+    fun edit(layoutChange: (Library) -> Library) = mutate { current ->
+        val next: Library = layoutChange(current)
+        store.save(next)
+        val league: String? = activeLeague?.id
+        if (league != null) {
+            // A deleted overlay or icon takes its file with it, so nothing before that can be brought back
+            if (next.manifest.overlays != current.manifest.overlays || next.manifest.icons != current.manifest.icons) {
+                history.clear()
+            } else if (next.styleSnapshot(league) != current.styleSnapshot(league)) {
+                history.note(league, current.styleSnapshot(league), SystemClock.elapsedRealtime())
+            }
+            historyVersion++
+        }
+        next
+    }
+
+    fun canUndo(leagueId: String): Boolean = historyVersion >= 0 && history.canUndo(leagueId)
+    fun canRedo(leagueId: String): Boolean = historyVersion >= 0 && history.canRedo(leagueId)
+    fun undo(leagueId: String) = travel(leagueId) { current -> history.undo(leagueId, current) }
+    fun redo(leagueId: String) = travel(leagueId) { current -> history.redo(leagueId, current) }
+
+    private fun travel(leagueId: String, step: (StyleSnapshot) -> StyleSnapshot?) {
+        var moved = false
+        mutate(after = { if (moved) restores++ }) { current ->
+            val snapshot: StyleSnapshot? = step(current.styleSnapshot(leagueId))
+            historyVersion++
+            if (snapshot == null) return@mutate current
+            moved = true
+            current.restoreStyle(leagueId, snapshot).also { store.save(it) }
+        }
+    }
+
+    /* Saved looks stay on this device, as on iOS */
+
+    fun savedLooks(leagueId: String): List<SavedLook> =
+        if (looksVersion < 0) emptyList() else savedLooksOf(preferences.getString("savedLooks.$leagueId", null))
+
+    private fun storeLooks(leagueId: String, looks: List<SavedLook>) {
+        preferences.edit().putString("savedLooks.$leagueId", looks.toJsonText()).apply()
+        looksVersion++
+    }
+
+    fun saveLook(leagueId: String, kind: PostKind, name: String) {
+        val entry: SavedLook = library?.captureLook(leagueId, kind, name, UUID.randomUUID().toString()) ?: return
+        storeLooks(leagueId, savedLooks(leagueId) + entry)
+    }
+
+    fun deleteLook(leagueId: String, id: String) = storeLooks(leagueId, savedLooks(leagueId).filterNot { it.id == id })
 
     /** An overlay being imported ([data] set) or edited. */
     var overlayDraft: OverlayDraft? by mutableStateOf<OverlayDraft?>(null)
@@ -220,6 +286,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun saveOverlay(draft: OverlayDraft, leagueId: String, kind: PostKind) {
         overlayDraft = null
         mutate { current ->
+            history.clear()
             val data: ByteArray? = draft.data
             if (data == null) {
                 current.updateOverlay(draft.id, draft.name, draft.format, draft.orientation, draft.box).also { store.save(it) }
@@ -283,12 +350,13 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private fun change(edit: (Library) -> Library) = mutate { current -> edit(current).also { store.save(it) } }
 
     /** One change at a time, off the main thread. */
-    private fun mutate(work: (Library) -> Library) {
+    private fun mutate(after: () -> Unit = {}, work: (Library) -> Library) {
         viewModelScope.launch {
             lock.withLock {
                 val current: Library = library ?: return@withLock
                 try {
                     library = withContext(Dispatchers.IO) { work(current) }
+                    after()
                 } catch (e: Exception) {
                     message = e.message ?: "That did not work."
                 }

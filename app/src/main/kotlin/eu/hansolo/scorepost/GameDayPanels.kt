@@ -3,17 +3,14 @@ package eu.hansolo.scorepost
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -24,10 +21,8 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,26 +34,17 @@ import eu.hansolo.scorepost.core.IconArt
 import eu.hansolo.scorepost.core.ItemStyle
 import eu.hansolo.scorepost.core.LeagueEntry
 import eu.hansolo.scorepost.core.Library
-import eu.hansolo.scorepost.core.LogoSize
 import eu.hansolo.scorepost.core.LookValues
 import eu.hansolo.scorepost.core.PostKind
-import eu.hansolo.scorepost.core.StarterLook
-import eu.hansolo.scorepost.core.TeamEntry
 import eu.hansolo.scorepost.core.TimeStyle
-import eu.hansolo.scorepost.core.applyStarterLook
 import eu.hansolo.scorepost.core.deleteIcon
 import eu.hansolo.scorepost.core.gameDaySettings
 import eu.hansolo.scorepost.core.gameDayTime
 import eu.hansolo.scorepost.core.lookValues
-import eu.hansolo.scorepost.core.resetDesign
 import eu.hansolo.scorepost.core.setExtra
-import eu.hansolo.scorepost.core.setFreeLogos
 import eu.hansolo.scorepost.core.setGameDayDate
-import eu.hansolo.scorepost.core.setGameDayFlag
 import eu.hansolo.scorepost.core.setGameDayString
 import eu.hansolo.scorepost.core.setItemValue
-import eu.hansolo.scorepost.core.setLookFlag
-import eu.hansolo.scorepost.core.setLookString
 import eu.hansolo.scorepost.core.setTextString
 import java.time.Instant
 import java.time.ZoneOffset
@@ -66,23 +52,12 @@ import java.time.ZonedDateTime
 import kotlin.math.roundToInt
 import kotlinx.serialization.json.JsonPrimitive
 
-/** Teams, date, time and address of the next match. */
+/* The parts of the Game Day post, used by the Match, Style and Elements tabs. */
+
+/** Date and time of the next match. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GameDayMatch(model: LibraryViewModel, league: LeagueEntry) {
-    val teams: List<TeamEntry> = league.teams.sortedBy { it.name.lowercase() }
-    val options: List<Pair<String, String>> = teams.map { it.id to "${it.name} (${it.city})" }
-    Setting("Home") {
-        Choice(teams.find { it.id == league.homeTeam }?.name ?: "Home team", options) { id: String ->
-            model.chooseTeams(league.id, id, league.awayTeam)
-        }
-    }
-    Setting("Away") {
-        Choice(teams.find { it.id == league.awayTeam }?.name ?: "Away team", options) { id: String ->
-            model.chooseTeams(league.id, league.homeTeam, id)
-        }
-    }
-
+fun DateAndTime(model: LibraryViewModel, league: LeagueEntry) {
     val time: ZonedDateTime = gameDayTime(league)
     var pickDate: Boolean by remember { mutableStateOf(false) }
     var pickTime: Boolean by remember { mutableStateOf(false) }
@@ -125,161 +100,104 @@ fun GameDayMatch(model: LibraryViewModel, league: LeagueEntry) {
             dismissButton    = { TextButton(onClick = { pickTime = false }) { Text("Cancel") } }
         )
     }
+}
 
-    // The address belongs to the home team, like the whole Game Day setup
+/** The address belongs to the home team, like the whole Game Day setup. */
+@Composable
+fun AddressField(model: LibraryViewModel, league: LeagueEntry) {
     StoredField("${league.id}.${league.homeTeam}.address", gameDaySettings(league).address, "Address") { text: String ->
         model.edit { it.setGameDayString(league.id, "address", text) }
     }
 }
 
-/** Arrangement of the logos and what is shown; part of the Layout panel. */
-@Composable
-fun GameDayLayout(model: LibraryViewModel, league: LeagueEntry) {
-    val setup: GameDaySettings = gameDaySettings(league)
-    val look: LookValues = lookValues(league, PostKind.GAME_DAY)
-    fun lookFlag(key: String, value: Boolean) = model.edit { it.setLookFlag(league.id, PostKind.GAME_DAY, key, value) }
+val LINE_NAMES: List<String> = listOf("Header", "Subtitle", "Extra line", "Footer", "Extra line 2")
 
-    val showLogos: Boolean = look.flag("showLogos") ?: true
-    Toggle("Team logos", showLogos) { lookFlag("showLogos", it) }
-    if (showLogos) {
-        val size: LogoSize = LogoSize.entries.find { it.name.lowercase() == look.string("logoSize") } ?: LogoSize.MEDIUM
-        val sizes: List<Pair<String, String>> =
-            LogoSize.entries.map { it.name.lowercase() to it.name.lowercase().replaceFirstChar { c -> c.uppercase() } }
-        Setting("Logo size") {
-            Choice(sizes.first { it.first == size.name.lowercase() }.second, sizes) { id: String ->
-                model.edit { it.setLookString(league.id, PostKind.GAME_DAY, "logoSize", id) }
+/** One of the five own lines with its switch. */
+@Composable
+fun TextLine(model: LibraryViewModel, league: LeagueEntry, index: Int) {
+    val setup: GameDaySettings = gameDaySettings(league)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Switch(checked = setup.extraOn[index], onCheckedChange = { on: Boolean ->
+            model.edit { current: Library ->
+                val stored: LeagueEntry = current.manifest.leagues.first { it.id == league.id }
+                current.setExtra(league.id, index, gameDaySettings(stored).extraTexts[index], on)
+            }
+        })
+        StoredField("${league.id}.${league.homeTeam}.text$index", setup.extraTexts[index], LINE_NAMES[index]) { value: String ->
+            model.edit { current: Library ->
+                val stored: LeagueEntry = current.manifest.leagues.first { it.id == league.id }
+                current.setExtra(league.id, index, value, gameDaySettings(stored).extraOn[index])
             }
         }
-        LogoScales(model, league, PostKind.GAME_DAY, look)
     }
-    Toggle("Logos stacked", setup.logosVertical) { value: Boolean ->
-        model.edit { it.setGameDayFlag(league.id, "logosVertical", value) }
-    }
-    Toggle("Move each logo on its own", setup.logosFree) { value: Boolean -> model.edit { it.setFreeLogos(league.id, value) } }
-    if (setup.logosFree) {
-        Toggle("Show \"vs\"", setup.freeVersus) { value: Boolean ->
-            model.edit { it.setGameDayFlag(league.id, "freeVersus", value) }
-        }
-    }
-    Toggle("Date", look.flag("showDateTime") ?: true) { lookFlag("showDateTime", it) }
-    Toggle("Time", look.flag("showTime") ?: true) { lookFlag("showTime", it) }
-    Toggle("Address", look.flag("showAddress") ?: true) { lookFlag("showAddress", it) }
 }
 
-/** Own lines, team names, the word between the teams and how date and time are written. */
+/** How the date ([date] = true) or the time is written. */
 @Composable
-fun GameDayText(model: LibraryViewModel, league: LeagueEntry) {
+fun DateFormatControls(model: LibraryViewModel, league: LeagueEntry, date: Boolean) {
     val setup: GameDaySettings = gameDaySettings(league)
     val text: LookValues = lookValues(league, PostKind.GAME_DAY).text
     val owner = "${league.id}.${league.homeTeam}"
+    val time: ZonedDateTime = gameDayTime(league)
     fun string(key: String, value: String) = model.edit { it.setGameDayString(league.id, key, value) }
+    fun textString(key: String, value: String?) = model.edit { it.setTextString(league.id, PostKind.GAME_DAY, key, value) }
 
-    repeat(5) { index: Int ->
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Switch(checked = setup.extraOn[index], onCheckedChange = { on: Boolean ->
-                model.edit { current: Library ->
-                    val stored: LeagueEntry = current.manifest.leagues.first { it.id == league.id }
-                    current.setExtra(league.id, index, gameDaySettings(stored).extraTexts[index], on)
-                }
-            })
-            StoredField("$owner.text$index", setup.extraTexts[index], LINE_NAMES[index]) { value: String ->
-                model.edit { current: Library ->
-                    val stored: LeagueEntry = current.manifest.leagues.first { it.id == league.id }
-                    current.setExtra(league.id, index, value, gameDaySettings(stored).extraOn[index])
-                }
-            }
+    // Patterns belong to the league like the styles, own texts to the home team
+    if (date) {
+        val language: DateLanguage = DateLanguage.of(text.string("dateLanguage"))
+        ChoiceSetting("Language", DateLanguage.entries.map { it.key to it.title }, language.key) { key: String ->
+            textString("dateLanguage", key.takeIf { it != DateLanguage.EN.key })
         }
+        ChoiceSetting("Date format", DateStyle.entries.map { it.key to it.format(time, language) },
+                      DateStyle.of(text.string("dateStyle")).key) { key: String -> textString("dateStyle", key) }
+        StoredField("${league.id}.datePattern", text.string("datePattern").orEmpty(), "Own pattern (e.g. dd MMMM yyyy)") {
+            textString("datePattern", it.ifEmpty { null })
+        }
+        StoredField("$owner.dateText", setup.dateText, "Own text (e.g. TONIGHT)") { string("dateText", it) }
+    } else {
+        ChoiceSetting("Time format", TimeStyle.entries.map { it.key to it.format(time) },
+                      TimeStyle.of(text.string("timeStyle")).key) { key: String -> textString("timeStyle", key) }
+        StoredField("${league.id}.timePattern", text.string("timePattern").orEmpty(), "Own pattern (e.g. HH:mm 'Uhr')") {
+            textString("timePattern", it.ifEmpty { null })
+        }
+        StoredField("$owner.timeText", setup.timeText, "Own text (e.g. TIP-OFF 7 PM)") { string("timeText", it) }
     }
+    InfoNote("Pattern letters: dd day, MMMM month name, MMM short month, yyyy year, EEEE weekday, HH hour, mm minute. " +
+             "Fixed text goes in 'single quotes'. Month and weekday names follow the language. A pattern replaces the " +
+             "format above, an own text replaces everything.")
+}
+
+/** Team names next to the logos and the word between the teams. */
+@Composable
+fun NamesAndSeparator(model: LibraryViewModel, league: LeagueEntry) {
+    val setup: GameDaySettings = gameDaySettings(league)
+    fun string(key: String, value: String) = model.edit { it.setGameDayString(league.id, key, value) }
 
     ChoiceSetting("Team names", listOf("off" to "Off", "below" to "Below logos", "above" to "Above logos"),
                   setup.namesMode) { string("namesMode", it) }
     ChoiceSetting("Between", listOf("vs" to "vs", "at" to "at", "symbol" to "@", "custom" to "Own word"),
                   setup.versusMode) { string("versusMode", it) }
     if (setup.versusMode == "custom") {
-        StoredField("$owner.versus", setup.versusCustom, "Own word") { string("versusCustom", it) }
+        StoredField("${league.id}.${league.homeTeam}.versus", setup.versusCustom, "Own word") { string("versusCustom", it) }
     }
-
-    val time: ZonedDateTime = gameDayTime(league)
-    val language: DateLanguage = DateLanguage.of(text.string("dateLanguage"))
-    fun textString(key: String, value: String?) = model.edit { it.setTextString(league.id, PostKind.GAME_DAY, key, value) }
-    ChoiceSetting("Language", DateLanguage.entries.map { it.key to it.title }, language.key) { key: String ->
-        textString("dateLanguage", key.takeIf { it != DateLanguage.EN.key })
-    }
-    ChoiceSetting("Date format", DateStyle.entries.map { it.key to it.format(time, language) },
-                  DateStyle.of(text.string("dateStyle")).key) { key: String ->
-        model.edit { it.setTextString(league.id, PostKind.GAME_DAY, "dateStyle", key) }
-    }
-    ChoiceSetting("Time format", TimeStyle.entries.map { it.key to it.format(time) },
-                  TimeStyle.of(text.string("timeStyle")).key) { key: String ->
-        model.edit { it.setTextString(league.id, PostKind.GAME_DAY, "timeStyle", key) }
-    }
-    // Patterns belong to the league like the styles above, not to the home team
-    StoredField("${league.id}.datePattern", text.string("datePattern").orEmpty(), "Own date pattern (e.g. dd MMMM yyyy)") {
-        textString("datePattern", it.ifEmpty { null })
-    }
-    StoredField("${league.id}.timePattern", text.string("timePattern").orEmpty(), "Own time pattern (e.g. HH:mm 'Uhr')") {
-        textString("timePattern", it.ifEmpty { null })
-    }
-    Text("dd day, MMMM month, MMM short month, yyyy year, EEEE weekday, HH hour, mm minute. Fixed text goes in " +
-         "'single quotes'. A pattern replaces the format above; if it is not valid, the format applies.",
-         style = MaterialTheme.typography.bodySmall)
-    StoredField("$owner.dateText", setup.dateText, "Own date text (replaces the date)") { string("dateText", it) }
-    StoredField("$owner.timeText", setup.timeText, "Own time text (replaces the time)") { string("timeText", it) }
 }
-
-private val LINE_NAMES: List<String> = listOf("Header", "Subtitle", "Extra line", "Footer", "Extra line 2")
-
-private val ITEMS: List<Pair<String, String>> = listOf(
-    "title" to "Title", "date" to "Date", "time" to "Time", "address" to "Address", "versus" to "VS",
-    "names" to "Team names", "text1" to "Header", "text2" to "Subtitle", "text3" to "Extra line", "text4" to "Footer",
-    "text5" to "Extra line 2"
-)
 
 private const val NONE: String = "none"
 private const val IMPORT: String = "import"
-private const val FALLBACK_ACCENT: String = "#F26B21"
 
-/** Starting looks and the design of each single text; part of the Design panel. */
+/** What comes on top of the shared controls of a Game Day text. */
 @Composable
-fun GameDayDesign(model: LibraryViewModel, library: Library, league: LeagueEntry) {
-    val setup: GameDaySettings = gameDaySettings(league)
-    val logoColor: String? = homeLogoColor(model, library, league)
-
-    Text("Starting looks (replace the text design below)", style = MaterialTheme.typography.bodySmall)
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        StarterLook.entries.forEach { starter: StarterLook ->
-            OutlinedButton(onClick = {
-                model.edit { it.applyStarterLook(league.id, starter, logoColor ?: FALLBACK_ACCENT) }
-            }) { Text(starter.label) }
-        }
-        TextButton(onClick = { model.edit { it.resetDesign(league.id) } }) { Text("Reset") }
-    }
-
-    var item: String by rememberSaveable { mutableStateOf("title") }
-    ChoiceSetting("Design of", ITEMS, item) { item = it }
-    key(item) { ItemDesign(model, library, league, item, setup.style(item)) }
-}
-
-@Composable
-private fun ItemDesign(model: LibraryViewModel, library: Library, league: LeagueEntry, item: String, style: ItemStyle) {
+fun ItemEffects(model: LibraryViewModel, library: Library, league: LeagueEntry, item: String) {
+    val style: ItemStyle = gameDaySettings(league).style(item)
     fun set(field: String, value: JsonPrimitive?) = model.edit { it.setItemValue(league.id, item, field, value) }
     fun string(field: String, value: String?) = set(field, value?.let { JsonPrimitive(it) })
     fun flag(field: String, value: Boolean) = set(field, if (value) JsonPrimitive(true) else null)
     fun number(field: String, value: Double) = set(field, JsonPrimitive((value * 100).roundToInt() / 100.0))
 
-    ColorSetting("Color", style.fillHex, "Text color") { string("fillHex", it) }
-    if (item == "title") {
-        ColorSetting("Last word", style.fill2Hex, "Same color") { string("fill2Hex", it) }
-        Toggle("Last word as outline only", style.outline2) { flag("outline2", it) }
-    }
-    SizeSetting("Size", style.scale, 0.3f..2.5f, 1.0) { number("scale", it) }
-    SizeSetting("Spacing", style.tracking, 0f..0.4f, 0.0) { number("tracking", it) }
-    Toggle("Uppercase", style.uppercase) { flag("uppercase", it) }
+    Toggle("Capitals", style.uppercase) { flag("uppercase", it) }
     Toggle("Shadow", style.shadow) { flag("shadow", it) }
-    Toggle("Lines at the sides", style.rules) { flag("rules", it) }
-
-    PlateEditor(style.plateHex, style.plateBorderHex, style.plateOpacity, style.skew, style.pill, style.plateWide,
-                homeLogoColor(model, library, league), ::set)
+    Toggle("Lines left and right", style.rules) { flag("rules", it) }
+    SizeSetting("Spacing", style.tracking, 0f..0.3f, 0.0) { number("tracking", it) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) model.importIcon(uri, league.id, item)
@@ -308,16 +226,25 @@ private fun ItemDesign(model: LibraryViewModel, library: Library, league: League
             if (confirm) model.edit { it.deleteIcon(style.icon.removePrefix("icon:")) } else confirm = true
         }) { Text(if (confirm) "Delete for all leagues?" else "Delete this icon") }
     }
+
+    PlateEditor(style.plateHex, style.plateBorderHex, style.plateOpacity, style.skew, style.pill, style.plateWide,
+                homeLogoColor(model, library, league), ::set)
+
+    if (item == "title") {
+        ColorSetting("Last word", style.fill2Hex, "Same color") { string("fill2Hex", it) }
+        Toggle("Last word as outline", style.outline2) { flag("outline2", it) }
+        InfoNote("The title needs at least two words for a second color.")
+    }
 }
 
 @Composable
-private fun ChoiceSetting(label: String, options: List<Pair<String, String>>, selected: String, onChoose: (String) -> Unit) {
+internal fun ChoiceSetting(label: String, options: List<Pair<String, String>>, selected: String, onChoose: (String) -> Unit) {
     Setting(label) { Choice(options.find { it.first == selected }?.second ?: selected, options, onChoose) }
 }
 
 /** The field keeps its own text, so the cursor does not jump while the change is stored. [id] says whose text it is. */
 @Composable
-private fun StoredField(id: String, value: String, label: String, onChange: (String) -> Unit) {
+internal fun StoredField(id: String, value: String, label: String, onChange: (String) -> Unit) {
     var text: String by remember(id) { mutableStateOf(value) }
     OutlinedTextField(
         value           = text,

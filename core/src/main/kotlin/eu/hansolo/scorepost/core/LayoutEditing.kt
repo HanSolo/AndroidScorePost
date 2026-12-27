@@ -35,14 +35,14 @@ fun Library.layoutSettings(league: LeagueEntry, kind: PostKind): LayoutSettings 
     )
 }
 
-private fun decodeLooks(league: LeagueEntry): JsonObject = try {
+internal fun decodeLooks(league: LeagueEntry): JsonObject = try {
     league.settings[SettingsRepair.LOOKS]
         ?.let { Json.parseToJsonElement(Base64.getDecoder().decode(it).decodeToString()) as? JsonObject }
 } catch (e: Exception) {
     null
 } ?: JsonObject(emptyMap())
 
-private fun LeagueEntry.withLooks(looks: JsonObject): LeagueEntry {
+internal fun LeagueEntry.withLooks(looks: JsonObject): LeagueEntry {
     // Without this, the repair would fill in "horizontal" and the first edit of a player post would rearrange it
     val player: JsonObject? = looks[PostKind.PLAYER.key] as? JsonObject
     val complete: JsonObject = if (player == null || "orientation" in player) looks else JsonObject(

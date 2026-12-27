@@ -88,6 +88,31 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     var saving: Boolean by mutableStateOf(false)
         private set
 
+    /** While true the preview shows the photo without overlay and texts. */
+    var comparing: Boolean by mutableStateOf(false)
+
+    /** Halftime is over: the final starts with the same score and, if it has no photo yet, the same photo. */
+    fun continueAsFinal(league: String) {
+        val half = Target(league, PostKind.HALFTIME)
+        val full = Target(league, PostKind.FINAL)
+        val score: Inputs = inputs(half)
+        setScores(full, score.homeScore, score.awayScore)
+        viewModelScope.launch {
+            if (!hasPhoto(full) && hasPhoto(half)) {
+                val transform: PhotoTransform = inputs(half).transform
+                try {
+                    withContext(Dispatchers.IO) { File(photos, half.photoKey).copyTo(File(photos, full.photoKey)) }
+                    preferences.edit().putString("${full.photoKey}.note", photoNote(half)).apply()
+                    setTransform(full, transform)
+                    photoVersion++
+                } catch (e: Exception) {
+                    status = "The photo could not be copied."
+                }
+            }
+            kind = PostKind.FINAL
+        }
+    }
+
     fun chooseDesignMode(on: Boolean) { designMode = on; settings.edit().putBoolean("designMode", on).apply() }
     fun chooseSafeZone(on: Boolean) { safeZone = on; settings.edit().putBoolean("safeZone", on).apply() }
     fun chooseJpeg(on: Boolean) { jpeg = on; settings.edit().putBoolean("jpeg", on).apply() }

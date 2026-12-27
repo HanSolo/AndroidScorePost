@@ -109,14 +109,14 @@ object Snapping {
     }
 }
 
-private fun offsetsOf(league: LeagueEntry): JsonObject = try {
+internal fun offsetsOf(league: LeagueEntry): JsonObject = try {
     league.settings[SettingsRepair.TEXT_OFFSETS]
         ?.let { Json.parseToJsonElement(Base64.getDecoder().decode(it).decodeToString()) as? JsonObject }
 } catch (e: Exception) {
     null
 } ?: JsonObject(emptyMap())
 
-private fun Library.changeOffsets(leagueId: String, change: (JsonObject) -> JsonObject): Library =
+internal fun Library.changeOffsets(leagueId: String, change: (JsonObject) -> JsonObject): Library =
     copy(manifest = manifest.copy(leagues = manifest.leagues.map { league ->
         if (league.id != leagueId) return@map league
         val encoded: String = Base64.getEncoder().encodeToString(change(offsetsOf(league)).toString().encodeToByteArray())
