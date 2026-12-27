@@ -26,16 +26,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
+private const val PRIVACY_POLICY: String = "https://hansolo.github.io/scorepost-site/privacy.html"
+
 /** Version, a short privacy note, the licenses and the way back to the intro. */
 @Composable
 fun AboutDialog(onShowIntro: () -> Unit, onClose: () -> Unit) {
     val context: Context = LocalContext.current
+    val uriHandler: UriHandler = LocalUriHandler.current
     var licenses: Boolean by rememberSaveable { mutableStateOf(false) }
     val version: String = remember {
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -66,6 +71,8 @@ fun AboutDialog(onShowIntro: () -> Unit, onClose: () -> Unit) {
                     Text("No account, no ads, no tracking. Your photos and logos stay on your device. ScorePost only adds " +
                          "finished images to Pictures/ScorePost and reads only the photos and folders you choose.",
                          style = MaterialTheme.typography.bodySmall)
+                    // Google Play asks for the policy inside the app as well; the browser opens it
+                    OutlinedButton(onClick = { runCatching { uriHandler.openUri(PRIVACY_POLICY) } }) { Text("Privacy policy") }
                     Text("Licenses", style = MaterialTheme.typography.titleMedium)
                     Text("ScorePost is open source under the Apache License 2.0.", style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = { licenses = true }) { Text("Font licenses") }

@@ -11,6 +11,9 @@ Native Android version of ScorePost. Kotlin, Jetpack Compose, minSdk 29.
 2. Tests: `./gradlew :core:test`
 3. Run `app` on a device.
 
+## What's New (0.27)
+- The About screen links to the privacy policy.
+
 ## What's New (0.26)
 - New layout with four tabs: **Photo**, **Match**, **Style** and **Elements**. Quick mode shows Photo and Match. Settings are behind the gear button.
 - **Match** has everything that changes from game to game: teams (with a swap button), scores with large plus and minus buttons, title, player or Game Day details, and "Continue as Final" after halftime.
