@@ -174,7 +174,7 @@ fun TextPanel(model: LibraryViewModel, library: Library, league: LeagueEntry, ki
             }
         }
         key(league.id, kind) {
-            SizeSetting("Score size", text.number("scoreScale") ?: 1.0, 0.5f..1.0f, 1.0) { textNumber("scoreScale", it) }
+            SizeSetting("Score size", text.number("scoreScale") ?: 1.0, 0.2f..1.0f, 1.0) { textNumber("scoreScale", it) }
         }
     }
 
