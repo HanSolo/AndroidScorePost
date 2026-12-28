@@ -1,5 +1,14 @@
 package eu.hansolo.scorepost
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -108,14 +117,29 @@ private fun ScoreColumn(label: String, score: Int, modifier: Modifier, onScore: 
     }
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+        // A tap selects the old number, so the first digit replaces it
+        val shown: String = if (score == 0) "" else score.toString()
+        var focused: Boolean by remember { mutableStateOf(false) }
+        var field: TextFieldValue by remember { mutableStateOf(TextFieldValue(shown)) }
+        LaunchedEffect(shown) { if (field.text != shown) field = TextFieldValue(shown, TextRange(shown.length)) }
+        LaunchedEffect(focused) {
+            if (focused) {
+                delay(50)
+                field = field.copy(selection = TextRange(0, field.text.length))
+            }
+        }
         OutlinedTextField(
-            value           = if (score == 0) "" else score.toString(),
-            onValueChange   = { text: String -> onScore(text.filter { it.isDigit() }.take(3).toIntOrNull() ?: 0) },
+            value           = field,
+            onValueChange   = { value: TextFieldValue ->
+                val digits: String = value.text.filter { it.isDigit() }.take(3)
+                field = if (digits == value.text) value else TextFieldValue(digits, TextRange(digits.length))
+                onScore(digits.toIntOrNull() ?: 0)
+            },
             placeholder     = { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Text("0") } },
             textStyle       = MaterialTheme.typography.headlineMedium.copy(textAlign = TextAlign.Center),
             singleLine      = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, autoCorrectEnabled = false),
-            modifier        = Modifier.width(110.dp)
+            modifier        = Modifier.width(110.dp).onFocusChanged { focused = it.isFocused }
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilledTonalButton(onClick = { step(-1) }, modifier = Modifier.size(64.dp, 48.dp)

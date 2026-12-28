@@ -61,6 +61,9 @@ fun Library.setPlayer(leagueId: String, change: (PlayerInfo) -> PlayerInfo): Lib
 
 /** Port of playerBox and playerSlots (SampleTemplates.swift). */
 internal object PlayerLayout {
+    /** Default size of the first name relative to the last name: the ratio of their frames. */
+    const val FIRST_NAME_RATIO: Double = 0.20 / 0.38
+
     val values: List<SlotKind> = listOf(SlotKind.VAL1, SlotKind.VAL2, SlotKind.VAL3, SlotKind.VAL4, SlotKind.VAL5, SlotKind.VAL6)
     val labels: List<SlotKind> = listOf(SlotKind.LAB1, SlotKind.LAB2, SlotKind.LAB3, SlotKind.LAB4, SlotKind.LAB5, SlotKind.LAB6)
 

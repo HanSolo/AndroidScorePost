@@ -36,25 +36,27 @@ import eu.hansolo.scorepost.core.Library
 import eu.hansolo.scorepost.core.Movable
 import eu.hansolo.scorepost.core.Offset
 import eu.hansolo.scorepost.core.Snapped
-import eu.hansolo.scorepost.core.Snapping
 import eu.hansolo.scorepost.core.movableLabel
+import eu.hansolo.scorepost.core.setOffsets
+import eu.hansolo.scorepost.core.offsets
+import eu.hansolo.scorepost.core.movableAt
+import eu.hansolo.scorepost.core.dragged
+import eu.hansolo.scorepost.core.Dragged
 import eu.hansolo.scorepost.core.nudged
-import eu.hansolo.scorepost.core.offset
 import eu.hansolo.scorepost.core.resetOffsets
-import eu.hansolo.scorepost.core.setOffset
 import eu.hansolo.scorepost.core.tappedMovable
 import kotlin.math.abs
 import androidx.compose.ui.geometry.Offset as Point
 import androidx.compose.ui.geometry.Size as Extent
 
 /** A drag in progress: the item and where it is right now. */
-private data class Drag(val item: Movable, val snapped: Snapped, val scene: Scene, val down: Boolean)
+private data class Drag(val offsets: Map<String, Offset>, val snapped: Snapped, val scene: Scene, val down: Boolean)
 
 private val FRAME: Color = Color(0xFFFF9500)
 
 /**
- * The preview while arranging. A tap picks an item (again for the one below it), dragging anywhere moves the picked
- * one, a double tap puts it back, or everything if nothing is picked. The photo stays where it is.
+ * The preview while arranging. A tap picks an item (again for the one below it), dragging anywhere moves the
+ * selection, a double tap puts it back, or everything if nothing is picked. The photo stays where it is.
  */
 @Composable
 fun MovePreview(scene: Scene, inputs: Inputs, target: Target, model: LibraryViewModel, content: Library,
@@ -67,6 +69,8 @@ fun MovePreview(scene: Scene, inputs: Inputs, target: Target, model: LibraryView
     // Starts over as soon as the stored position has arrived in a new scene
     val drag: MutableState<Drag?> = remember(scene) { mutableStateOf<Drag?>(null) }
     val shown: Scene = drag.value?.scene ?: scene
+    val names: List<String> = scene.post.movables.map { it.name }
+    val chosen: Set<String> = editor.selection(league.id, target.kind, names)
 
     Canvas(
         Modifier.aspectRatio(format.width.toFloat() / format.height)
@@ -74,55 +78,72 @@ fun MovePreview(scene: Scene, inputs: Inputs, target: Target, model: LibraryView
                 detectTapGestures(
                     onTap       = { position: Point ->
                         val factor: Double = format.width.toDouble() / size.width
-                        val hit: Movable? = scene.post.tappedMovable(position.x * factor, position.y * factor,
-                                                                     20.dp.toPx() * factor, editor.selected)
-                        if (hit?.name != editor.selected) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        editor.selected = hit?.name
+                        val x: Double = position.x * factor
+                        val y: Double = position.y * factor
+                        val reach: Double = 20.dp.toPx() * factor
+                        if (editor.multiSelect) {
+                            // The smallest one under the finger; a tap on nothing keeps the selection
+                            scene.post.movableAt(x, y, reach)?.let {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                editor.toggleSelection(league.id, target.kind, it.name)
+                            }
+                        } else {
+                            val hit: Movable? = scene.post.tappedMovable(x, y, reach, editor.selected)
+                            if (hit?.name != editor.selected) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            editor.selected = hit?.name
+                        }
                     },
                     onDoubleTap = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        val name: String? = editor.selected
+                        val picked: Set<String> = editor.selection(league.id, target.kind, names)
                         model.edit {
-                            if (name == null) it.resetOffsets(league.id, target.kind, format)
-                            else it.setOffset(league.id, target.kind, format, name, Offset())
+                            if (picked.isEmpty()) it.resetOffsets(league.id, target.kind, format)
+                            else it.setOffsets(league.id, target.kind, format, picked.associateWith { Offset() })
                         }
                     }
                 )
             }
-            .pointerInput(scene, target, editor.selected, grid, step, safeZone) {
-                val moved: Movable = scene.post.movables.find { it.name == editor.selected } ?: return@pointerInput
-                var rawX = 0.0
-                var rawY = 0.0
+            .pointerInput(scene, target, editor.selected, chosen, grid, step, safeZone) {
+                val moved: Movable = scene.post.movables.find { it.name == editor.selected }
+                    ?: scene.post.movables.find { it.name in chosen } ?: return@pointerInput
+                // Everything selected moves along; the dragged item alone snaps, and not to the ones that follow it
+                val together: List<Movable> = scene.post.movables.filter { it.name == moved.name || it.name in chosen }
+                val others: List<Movable> = scene.post.movables - together.toSet()
+                var starts: Map<String, Offset> = emptyMap()
+                var deltaX = 0.0
+                var deltaY = 0.0
                 var guides = 0
                 fun finish() {
                     val last: Drag = drag.value ?: return
                     drag.value = last.copy(down = false)
-                    model.edit { it.setOffset(league.id, target.kind, format, last.item.name, last.snapped.offset) }
+                    model.edit { it.setOffsets(league.id, target.kind, format, last.offsets) }
                 }
                 detectDragGestures(
                     onDragStart  = {
-                        val start: Offset = content.offset(league.id, target.kind, format, moved.name)
-                        rawX = start.dx
-                        rawY = start.dy
+                        starts = content.offsets(league.id, target.kind, format, together.map { it.name })
+                        deltaX = 0.0
+                        deltaY = 0.0
                     },
                     onDragEnd    = { finish() },
                     onDragCancel = { finish() },
                     onDrag       = { change, amount ->
                         change.consume()
-                        rawX += amount.x / size.width
-                        rawY += amount.y / size.height
-                        val snapped: Snapped = Snapping.snap(moved, Offset(rawX, rawY),
-                            scene.post.movables.filter { it.name != moved.name }, format, if (grid) step else null, safeZone)
+                        deltaX += amount.x / size.width
+                        deltaY += amount.y / size.height
+                        val result: Dragged = dragged(together, others, starts, moved, Offset(deltaX, deltaY), format,
+                                                      if (grid) step else null, safeZone)
+                        val snapped: Snapped = result.snapped
                         // A short buzz when the item catches a new line
                         val lines: Int = (snapped.linesX + snapped.linesY).hashCode()
                         if (lines != guides && (snapped.linesX.isNotEmpty() || snapped.linesY.isNotEmpty())) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
                         guides = lines
-                        val changed: Library = content.setOffset(league.id, target.kind, format, moved.name, snapped.offset)
+                        val offsets: Map<String, Offset> = result.offsets
+                        val changed: Library = content.setOffsets(league.id, target.kind, format, offsets)
                         val redrawn: Scene = editor.recompose(scene, changed, league, target,
                                                               inputs.homeScore, inputs.awayScore, inputs.format)
-                        drag.value = Drag(moved, snapped, redrawn, true)
+                        drag.value = Drag(offsets, snapped, redrawn, true)
                     }
                 )
             }
@@ -151,12 +172,11 @@ fun MovePreview(scene: Scene, inputs: Inputs, target: Target, model: LibraryView
                 y += cell
             }
         }
-        // The picked item has a solid frame, the others are dashed
-        val picked: String? = editor.selected
+        // Selected items have a solid frame, the others are dashed
         val dashed = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 3.dp.toPx()))
         shown.post.movables.forEach { movable: Movable ->
-            val active: Boolean = movable.name == picked
-            drawRect(FRAME.copy(alpha = if (active) 1f else if (picked != null) 0.4f else 0.9f),
+            val active: Boolean = movable.name in chosen
+            drawRect(FRAME.copy(alpha = if (active) 1f else if (chosen.isNotEmpty()) 0.4f else 0.9f),
                      topLeft = Point(movable.box.x.toFloat() * scaleX, movable.box.y.toFloat() * scaleY),
                      size    = Extent(movable.box.width.toFloat() * scaleX, movable.box.height.toFloat() * scaleY),
                      style   = Stroke((if (active) 2.5.dp else 1.5.dp).toPx(), pathEffect = if (active) null else dashed))
@@ -183,30 +203,38 @@ fun MovePreview(scene: Scene, inputs: Inputs, target: Target, model: LibraryView
     }
 }
 
-/** The movable items by name, and arrows that move the picked one step by step. */
+/** The movable items by name, the switch for picking several, and arrows that move the selection step by step. */
 @Composable
 fun SelectionBar(scene: Scene, target: Target, model: LibraryViewModel, content: Library, league: LeagueEntry,
                  editor: EditorViewModel) {
     val format: CanvasFormat = scene.post.format
-    val picked: Movable? = scene.post.movables.find { it.name == editor.selected }
+    val names: List<String> = scene.post.movables.map { it.name }
+    val chosen: Set<String> = editor.selection(league.id, target.kind, names)
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilterChip(selected = editor.multiSelect, onClick = { editor.multiSelect = !editor.multiSelect },
+                   label = { Text("☑ Several") },
+                   modifier = Modifier.semantics { contentDescription = "Select several items" })
         scene.post.movables.forEach { movable: Movable ->
-            val active: Boolean = movable.name == editor.selected
-            FilterChip(selected = active, onClick = { editor.selected = if (active) null else movable.name },
-                       label = { Text(movableLabel(movable.name)) })
+            val active: Boolean = movable.name in chosen
+            FilterChip(selected = active, label = { Text(movableLabel(movable.name)) }, onClick = {
+                if (editor.multiSelect) editor.toggleSelection(league.id, target.kind, movable.name)
+                else editor.selected = if (editor.selected == movable.name) null else movable.name
+            })
         }
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (picked != null) {
+        if (chosen.isNotEmpty()) {
             listOf(Triple("←", "Left", -1 to 0), Triple("↑", "Up", 0 to -1),
                    Triple("↓", "Down", 0 to 1), Triple("→", "Right", 1 to 0))
                 .forEach { (symbol: String, name: String, way: Pair<Int, Int>) ->
                     OutlinedButton(onClick = {
-                        model.edit {
-                            val current: Offset = it.offset(league.id, target.kind, format, picked.name)
-                            val next: Offset = picked.nudged(current, way.first, way.second, format,
-                                                             if (editor.grid) editor.gridStep else null)
-                            it.setOffset(league.id, target.kind, format, picked.name, next)
+                        model.edit { library: Library ->
+                            val current: Map<String, Offset> = library.offsets(league.id, target.kind, format, chosen)
+                            val next: Map<String, Offset> = scene.post.movables.filter { it.name in chosen }.associate {
+                                it.name to it.nudged(current[it.name] ?: Offset(), way.first, way.second, format,
+                                                     if (editor.grid) editor.gridStep else null)
+                            }
+                            library.setOffsets(league.id, target.kind, format, next)
                         }
                     }, modifier = Modifier.semantics { contentDescription = "Move $name" }) { Text(symbol) }
                 }

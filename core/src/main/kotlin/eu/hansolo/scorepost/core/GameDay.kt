@@ -288,6 +288,7 @@ internal object GameDayComposer {
             }
             Offset(dx, dy)
         }
+        val titleUnit: Double = titleSizeUnit(slots, format)
         val textScale: Double = text.double("textScale") ?: 1.0
         slots = slots.mapIndexed { i, slot ->
             val shift: Offset = shifts.getValue(names[i])
@@ -427,7 +428,7 @@ internal object GameDayComposer {
         }
         return Post(format, items, slots, look.bool("photoMono") == true, look.string("photoTintHex"),
                     look.double("photoTintAmount") ?: 0.6, movables,
-                    look.double("photoBrightness") ?: 0.0, look.double("photoContrast") ?: 0.0)
+                    look.double("photoBrightness") ?: 0.0, look.double("photoContrast") ?: 0.0, titleSizeUnit = titleUnit)
     }
 
     private fun union(boxes: List<Box>): Box {

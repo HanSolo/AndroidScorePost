@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -18,6 +19,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import eu.hansolo.scorepost.core.GameDaySettings
+import eu.hansolo.scorepost.core.ungrouped
+import eu.hansolo.scorepost.core.setOffsets
+import eu.hansolo.scorepost.core.offsets
+import eu.hansolo.scorepost.core.movableLabel
+import eu.hansolo.scorepost.core.isGroup
+import eu.hansolo.scorepost.core.grouped
+import eu.hansolo.scorepost.core.distributed
+import eu.hansolo.scorepost.core.aligned
+import eu.hansolo.scorepost.core.Offset
+import eu.hansolo.scorepost.core.Movable
+import eu.hansolo.scorepost.core.ItemGroups
+import eu.hansolo.scorepost.core.CanvasFormat
+import eu.hansolo.scorepost.core.AlignEdge
 import eu.hansolo.scorepost.core.ItemStyle
 import eu.hansolo.scorepost.core.LeagueEntry
 import eu.hansolo.scorepost.core.Library
@@ -40,6 +54,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 
+private const val FIRST_NAME_RATIO: Double = 0.20 / 0.38
 private const val DEFAULT: String = "default"
 private const val SYSTEM: String = "system"
 private const val IMPORT_FONT: String = "import"
@@ -52,7 +67,9 @@ private class PartLook(val fontName: String?, val scale: Double?, val outlined: 
 
 /** Where the size slider of a text stores its value: in the text setting [store], or with the text itself. */
 private class PartSize(val store: String? = null, val value: Double? = null, val fallback: Double = 1.0,
-                       val range: ClosedFloatingPointRange<Float> = 0.3f..2.5f)
+                       val range: ClosedFloatingPointRange<Float> = 0.3f..2.5f,
+                       /** Shown value = stored value * unit. */
+                       val unit: Double = 1.0)
 
 /** What every inspector needs. */
 private class Inspector(val model: LibraryViewModel, val library: Library, val league: LeagueEntry, val kind: PostKind,
@@ -84,7 +101,8 @@ private class Inspector(val model: LibraryViewModel, val library: Library, val l
  */
 @Composable
 fun ElementsPanel(model: LibraryViewModel, library: Library, league: LeagueEntry, target: Target,
-                  editor: EditorViewModel, picked: String?) {
+                  editor: EditorViewModel, picked: String?, movables: List<Movable>, format: CanvasFormat,
+                  titleUnit: Double) {
     val assets: AssetManager = LocalContext.current.assets
     val names: List<String> by produceState(emptyList<String>(), library.manifest.fonts, library.files) {
         value = withContext(Dispatchers.IO) {
@@ -100,16 +118,23 @@ fun ElementsPanel(model: LibraryViewModel, library: Library, league: LeagueEntry
     }
     val inspector = Inspector(model, library, league, target.kind, names) { fontPicker.launch(arrayOf("*/*")) }
 
-    if (picked == null) {
+    val chosen: Set<String> = editor.selection(league.id, target.kind, movables.map { it.name })
+    if (chosen.size > 1) {
+        SelectionTools(model, league, target, editor, movables.filter { it.name in chosen }, format)
+    }
+    // Items picked one by one are only arranged; their settings are edited one at a time
+    if (chosen.size > 1 && editor.pickedSeveral) {
+        // nothing more
+    } else if (picked == null) {
         Text("All texts", style = MaterialTheme.typography.titleMedium)
         AllTexts(inspector)
     } else {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(eu.hansolo.scorepost.core.movableLabel(picked), style = MaterialTheme.typography.titleMedium)
+            Text(movableLabel(picked), style = MaterialTheme.typography.titleMedium)
             TextButton(onClick = { editor.selected = null }) { Text("All texts") }
         }
         // Another element starts with fresh controls
-        key(league.id, target.kind, league.homeTeam, picked) { Element(inspector, picked) }
+        key(league.id, target.kind, league.homeTeam, picked) { Element(inspector, picked, titleUnit) }
     }
     Section("Position", "elements.position", open = false) {
         Toggle("Snap to grid", editor.grid) { editor.chooseGrid(it) }
@@ -126,6 +151,56 @@ fun ElementsPanel(model: LibraryViewModel, library: Library, league: LeagueEntry
         }) { Text("Reset positions") }
         InfoNote("Tap an item to select it, then drag anywhere or use the arrows. A double tap puts it back.")
     }
+}
+
+/** Align, distribute, group and reset for several items (picked one by one, or a group). */
+@Composable
+private fun SelectionTools(model: LibraryViewModel, league: LeagueEntry, target: Target, editor: EditorViewModel,
+                           items: List<Movable>, format: CanvasFormat) {
+    val names: Set<String> = items.map { it.name }.toSet()
+    val groups: ItemGroups = editor.groups(league.id, target.kind)
+    val group: Boolean = groups.isGroup(names)
+    fun move(change: (Map<String, Offset>) -> Map<String, Offset>) = model.edit { library: Library ->
+        library.setOffsets(league.id, target.kind, format,
+                           change(library.offsets(league.id, target.kind, format, names)))
+    }
+
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(if (group) "Group of ${names.size}" else "${names.size} selected", style = MaterialTheme.typography.titleMedium)
+        TextButton(onClick = { editor.selected = null }) { Text("Clear") }
+    }
+    Text(items.joinToString { movableLabel(it.name) }, style = MaterialTheme.typography.bodySmall)
+    Text("Align", style = MaterialTheme.typography.titleSmall)
+    listOf(listOf(AlignEdge.LEFT to "Left", AlignEdge.CENTER_X to "Center", AlignEdge.RIGHT to "Right"),
+           listOf(AlignEdge.TOP to "Top", AlignEdge.CENTER_Y to "Middle", AlignEdge.BOTTOM to "Bottom"))
+        .forEach { row: List<Pair<AlignEdge, String>> ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { (edge: AlignEdge, label: String) ->
+                    OutlinedButton(onClick = { move { aligned(items, it, edge, format) } }) { Text(label) }
+                }
+            }
+        }
+    Text("Distribute", style = MaterialTheme.typography.titleSmall)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(true to "Horizontally", false to "Vertically").forEach { (horizontal: Boolean, label: String) ->
+            OutlinedButton(onClick = { move { distributed(items, it, horizontal, format) } }, enabled = items.size > 2) {
+                Text(label)
+            }
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = {
+            editor.setGroups(league.id, target.kind, if (group) groups.ungrouped(names) else groups.grouped(names))
+            if (!group) {
+                editor.selected = names.minOrNull()
+                editor.multiSelect = false
+            }
+        }) { Text(if (group) "Ungroup" else "Group") }
+        OutlinedButton(onClick = { move { current -> current.mapValues { Offset() } } }) { Text("Reset positions") }
+    }
+    InfoNote("Switch on \"Several\" next to the item names to pick more than one. Drag in the preview or use the arrows " +
+             "to move them together. A group is selected and moved as one: tap any item of it. Align uses the outer " +
+             "edges of the selection; distribute keeps the first and the last item and spaces the rest evenly.")
 }
 
 @Composable
@@ -160,12 +235,13 @@ private fun PartControls(on: Inspector, part: String, size: PartSize, rotatable:
     fun set(field: String, value: JsonPrimitive?) = on.model.edit { it.setPartLook(on.league.id, on.kind, part, field, value) }
     fun string(field: String, value: String?) = set(field, value?.let { JsonPrimitive(it) })
     fun rounded(value: Double): Double = (value * 100).roundToInt() / 100.0
+    fun stored(value: Double): Double = (value / size.unit * 10000).roundToInt() / 10000.0
 
     // A size that all posts of a kind share is stored with the text settings, any other with the part
     SizeSetting("Size", size.value ?: own.scale ?: size.fallback, size.range, size.fallback,
                 changed = if (size.value != null) abs(size.value - size.fallback) > 0.001 else own.scale != null,
                 onReset = if (size.store == null) ({ set("scale", null) }) else null) { value: Double ->
-        if (size.store != null) on.textNumber(size.store, rounded(value)) else set("scale", JsonPrimitive(rounded(value)))
+        if (size.store != null) on.textNumber(size.store, if (size.unit == 1.0) rounded(value) else stored(value)) else set("scale", JsonPrimitive(rounded(value)))
     }
     // A starting look or a package may have given this text a factor of its own on top of the shared size
     val extra: Double? = own.scale
@@ -206,13 +282,15 @@ private fun PartControls(on: Inspector, part: String, size: PartSize, rotatable:
 }
 
 @Composable
-private fun Element(on: Inspector, picked: String) {
+private fun Element(on: Inspector, picked: String, titleUnit: Double) {
     val gameDay: Boolean = on.kind == PostKind.GAME_DAY
     val player: Boolean = on.kind == PostKind.PLAYER
     when (picked) {
         "title" -> {
             TitleField(on.model, on.library, on.league, on.kind)
-            PartControls(on, "title", on.shared("textScale"), rotatable = true)
+            // The percentage is relative to the title of a halftime post, so 100 % is the same size everywhere
+            PartControls(on, "title", PartSize(store = "textScale", value = (on.text.number("textScale") ?: 1.0) * titleUnit,
+                                               fallback = titleUnit, range = 0.3f..4.0f, unit = titleUnit), rotatable = true)
             if (gameDay) ItemEffects(on.model, on.library, on.league, "title")
             if (player) PlayerTitleBox(on)
         }
@@ -243,7 +321,8 @@ private fun Element(on: Inspector, picked: String) {
         "sponsor2"  -> SponsorControls(on.model, on.library, on.league, on.kind, second = true)
         "divider"   -> Divider(on)
         "firstName", "lastName" -> {
-            val nameScale: Double = on.text.number("nameScale") ?: 1.0
+            val nameScale: Double = (on.text.number("nameScale") ?: 1.0) *
+                if (picked == "firstName") FIRST_NAME_RATIO else 1.0
             PartControls(on, if (picked == "firstName") "first" else "last",
                          PartSize(fallback = nameScale, range = 0.3f..1.5f))
         }

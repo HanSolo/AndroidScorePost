@@ -13,7 +13,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.foundation.background
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -109,7 +110,10 @@ fun EditorScreen(library: LibraryViewModel, editor: EditorViewModel) {
     val panel: String = if (chosenPanel in panels) chosenPanel else "Photo"
     // On Style and Elements the preview moves texts and logos instead of the photo
     val moving: Boolean = panel == "Style" || panel == "Elements"
-    LaunchedEffect(league.id, editor.kind, moving) { editor.selected = null }
+    LaunchedEffect(league.id, editor.kind, moving) {
+        editor.selected = null
+        editor.multiSelect = false
+    }
     // Tapping an item while the Style tab is open: its settings are on the Elements tab
     LaunchedEffect(editor.selected) {
         if (editor.selected != null && panel == "Style") chosenPanel = "Elements"
@@ -164,7 +168,9 @@ fun EditorScreen(library: LibraryViewModel, editor: EditorViewModel) {
                     "Style"    -> StylePanel(library, content, league, target, scene?.post?.format ?: inputs.format, editor)
                     "Elements" -> {
                         val picked: String? = scene?.post?.movables?.find { it.name == editor.selected }?.name?.substringBefore('|')
-                        ElementsPanel(library, content, league, target, editor, picked)
+                        ElementsPanel(library, content, league, target, editor, picked,
+                                      scene?.post?.movables.orEmpty(), scene?.post?.format ?: inputs.format,
+                                      scene?.post?.titleSizeUnit ?: 1.0)
                     }
                     else       -> MatchPanel(library, content, league, target, inputs, editor)
                 }
@@ -189,13 +195,17 @@ fun EditorScreen(library: LibraryViewModel, editor: EditorViewModel) {
     }
 }
 
-/** The handle above the panel: a tap goes through the three heights, dragging picks one. */
+/** The handle above the panel: drag to change the height. A tap does nothing, quick taps on the arrows hit it. */
 @Composable
 private fun PanelGrip(editor: EditorViewModel) {
     Box(
         Modifier.fillMaxWidth().height(20.dp)
-            .semantics { contentDescription = "Panel size" }
-            .clickable { editor.choosePanelSize((editor.panelSize + 1) % 3) }
+            .semantics {
+                contentDescription = "Panel size"
+                customActions = listOf(
+                    CustomAccessibilityAction("Taller") { editor.choosePanelSize(editor.panelSize + 1); true },
+                    CustomAccessibilityAction("Shorter") { editor.choosePanelSize(editor.panelSize - 1); true })
+            }
             .pointerInput(Unit) {
                 var moved = 0f
                 detectVerticalDragGestures(onDragStart = { moved = 0f }) { change, amount ->

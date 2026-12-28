@@ -11,6 +11,16 @@ Native Android version of ScorePost. Kotlin, Jetpack Compose, minSdk 29.
 2. Tests: `./gradlew :core:test`
 3. Run `app` on a device.
 
+## What's New (0.28)
+- **Several items at once:** in Elements (move mode), switch on **Several** next to the item names, then tap the items. Drag or use the arrows to move them together, **align** their edges or middles, **distribute** them evenly, or reset them.
+- **Groups:** group items to select and move them as one. Groups are kept on this device per league and kind of post; they are not part of the package.
+- **Type slider values:** tap the number next to any slider and enter the percent.
+- Several items or a group snap to guides, safe zone and grid with the frame around them, and stop together at the edge.
+- **Title size:** 100 % is now the same size on every kind of post (the title of a halftime post). Game Day shows about 230 % by default; your posts look as before.
+- A tap on a score field selects the old number, so you can type the new one right away.
+- The handle above the panel is now drag only, so quick taps on the arrows no longer change the panel height.
+- **First name size:** the same percentage now gives the same size as the last name (the default shows as about 53 %). A first name size you set yourself before gets larger; reset it or lower the value.
+
 ## What's New (0.27)
 - The About screen links to the privacy policy.
 

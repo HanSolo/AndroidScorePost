@@ -165,6 +165,11 @@ fun Movable.nudged(current: Offset, dx: Int, dy: Int, format: CanvasFormat, grid
     val step: Double = gridStep ?: 0.005
     val wanted = Offset(current.dx + dx * step, current.dy + dy * step * format.width / format.height)
     // No other items and no grid: only the limits of the canvas apply, and the middle must not catch the item
+    return limited(wanted, format)
+}
+
+/** [wanted] kept on the canvas, as far as this item may go. */
+fun Movable.limited(wanted: Offset, format: CanvasFormat): Offset {
     val w: Double = format.width.toDouble()
     val h: Double = format.height.toDouble()
     fun limit(value: Double, start: Double, size: Double, margin: Double): Double {

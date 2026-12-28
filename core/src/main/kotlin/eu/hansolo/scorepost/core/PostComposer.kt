@@ -60,11 +60,19 @@ sealed interface DrawItem {
 
 data class SponsorImage(val file: String, val aspect: Double)
 
+/** From the layout before any text style: the title frame times its font factor, against 5 % of the height times 0.85. */
+fun titleSizeUnit(slots: List<Slot>, format: CanvasFormat): Double {
+    val slot: Slot = slots.find { it.kind == SlotKind.TITLE } ?: return 1.0
+    return max(0.05, slot.box.height * slot.fontScale / (format.height * 0.05 * 0.85))
+}
+
 class Post(val format: CanvasFormat, val items: List<DrawItem>, val slots: List<Slot>,
            val photoMono: Boolean, val tintColor: String?, val tintAmount: Double,
            val movables: List<Movable> = emptyList(),
            /** -1 to 1, applied to the photo itself, not to the blurred copy behind it. */
-           val brightness: Double = 0.0, val contrast: Double = 0.0)
+           val brightness: Double = 0.0, val contrast: Double = 0.0,
+           /** Size of the title at a text scale of 1, compared with the title of a halftime post. */
+           val titleSizeUnit: Double = 1.0)
 
 data class PostRequest(
     val library   : Library,
@@ -218,6 +226,8 @@ object PostComposer {
             slot.copy(box = logoScaled(slot.box.moved(cx * format.width, cy * format.height), slot.kind, look))
         }
 
+        val titleUnit: Double = titleSizeUnit(slots, format)
+
         // Text sizes
         val textScale: Double = text.double("textScale") ?: 1.0
         val scoreScale: Double = text.double("scoreScale") ?: 1.0
@@ -239,7 +249,11 @@ object PostComposer {
                     val y: Double = if (orientation != Orientation.HORIZONTAL_TOP) r.y + r.height - height else r.y
                     slot.copy(box = Box(r.midX - width / 2, y, width, height))
                 }
-                SlotKind.FIRST_NAME, SlotKind.LAST_NAME ->
+                // The frame of the first name is lower; the inverse factor makes equal percentages give equal sizes.
+                // Without an own value it keeps the ratio, so the default looks as before.
+                SlotKind.FIRST_NAME -> slot.copy(fontScale = slot.fontScale / PlayerLayout.FIRST_NAME_RATIO *
+                    (part(slot.kind).double("scale") ?: ((text.double("nameScale") ?: 1.0) * PlayerLayout.FIRST_NAME_RATIO)))
+                SlotKind.LAST_NAME ->
                     slot.copy(fontScale = slot.fontScale * (part(slot.kind).double("scale") ?: text.double("nameScale") ?: 1.0))
                 SlotKind.NUMBER -> slot.copy(fontScale = slot.fontScale * (part(slot.kind).double("scale") ?: 1.0))
                 in PlayerLayout.values -> slot.copy(fontScale = slot.fontScale * (part(slot.kind).double("scale") ?: scoreScale))
@@ -418,7 +432,7 @@ object PostComposer {
         }.filter { movable -> isVisible(movable.name, league) }
         return Post(format, items, slots, look.bool("photoMono") == true, look.string("photoTintHex"),
                     look.double("photoTintAmount") ?: 0.6, movables,
-                    look.double("photoBrightness") ?: 0.0, look.double("photoContrast") ?: 0.0)
+                    look.double("photoBrightness") ?: 0.0, look.double("photoContrast") ?: 0.0, titleSizeUnit = titleUnit)
     }
 
     /** Logos above the scores exist only in horizontal arrangements; then there is a "vs" to design. */

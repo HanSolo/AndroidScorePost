@@ -1,5 +1,19 @@
 package eu.hansolo.scorepost
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
+import kotlinx.coroutines.delay
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Color.parseColor
@@ -138,10 +152,70 @@ internal fun SizeSetting(label: String, value: Double, range: ClosedFloatingPoin
         ResetLabel(label, changed) { reset() }
         Slider(value = position.floatValue, onValueChange = { position.floatValue = it }, valueRange = range,
                modifier = Modifier.weight(1f), onValueChangeFinished = { save.value(position.floatValue.toDouble()) })
-        Text("${(position.floatValue * 100).roundToInt()} %", Modifier.width(46.dp), style = MaterialTheme.typography.bodySmall)
-        TextButton(onClick = { reset() }, enabled = changed,
-                   modifier = Modifier.width(44.dp).semantics { contentDescription = "Reset $label" }) { Text("↺") }
+        // The number can be typed: tap it, enter the percent, then the check mark or "Done" on the keyboard
+        var typing: Boolean by remember { mutableStateOf(false) }
+        val focus: FocusManager = LocalFocusManager.current
+        NumberField((position.floatValue * 100).roundToInt(), negative = range.start < 0f,
+                    description = "$label in percent", onFocus = { typing = it }) { typed: Int ->
+            val next: Float = (typed / 100f).coerceIn(range.start, range.endInclusive)
+            position.floatValue = next
+            save.value(next.toDouble())
+        }
+        Text("%", style = MaterialTheme.typography.bodySmall)
+        if (typing) {
+            TextButton(onClick = { focus.clearFocus() },
+                       modifier = Modifier.width(44.dp).semantics { contentDescription = "Done" }) { Text("✓") }
+        } else {
+            TextButton(onClick = { reset() }, enabled = changed,
+                       modifier = Modifier.width(44.dp).semantics { contentDescription = "Reset $label" }) { Text("↺") }
+        }
     }
+}
+
+/**
+ * A small field for a whole number. Its content is selected when it gets the focus, so the first digit replaces the
+ * old number. [onTyped] gets a changed number when the field is left.
+ */
+@Composable
+private fun NumberField(number: Int, negative: Boolean, description: String, onFocus: (Boolean) -> Unit,
+                        onTyped: (Int) -> Unit) {
+    val focus: FocusManager = LocalFocusManager.current
+    var focused: Boolean by remember { mutableStateOf(false) }
+    var field: TextFieldValue by remember { mutableStateOf(TextFieldValue(number.toString())) }
+    LaunchedEffect(number, focused) {
+        if (focused) {
+            // After the tap has placed the cursor
+            delay(50)
+            field = field.copy(selection = TextRange(0, field.text.length))
+        } else {
+            field = TextFieldValue(number.toString())
+        }
+    }
+    BasicTextField(
+        value           = field,
+        onValueChange   = { value: TextFieldValue ->
+            if (value.text.length <= 4 && value.text.all { it.isDigit() || (negative && it == '-') }) field = value
+        },
+        singleLine      = true,
+        textStyle       = MaterialTheme.typography.bodySmall.copy(textAlign = TextAlign.End,
+                                                                  color = MaterialTheme.colorScheme.onSurface),
+        cursorBrush     = SolidColor(MaterialTheme.colorScheme.primary),
+        // The number keyboard has no minus everywhere
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done,
+                                          keyboardType = if (negative) KeyboardType.Text else KeyboardType.Number),
+        keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+        modifier        = Modifier.width(40.dp)
+            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(6.dp))
+            .padding(horizontal = 4.dp, vertical = 4.dp)
+            .semantics { contentDescription = description }
+            .onFocusChanged { state ->
+                if (focused && !state.isFocused) {
+                    field.text.toIntOrNull()?.let { if (it != number) onTyped(it) }
+                }
+                focused = state.isFocused
+                onFocus(state.isFocused)
+            }
+    )
 }
 
 /** [value] null = not set; [fallback] says what applies then. */

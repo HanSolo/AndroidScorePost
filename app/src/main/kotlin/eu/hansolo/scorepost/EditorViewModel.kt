@@ -17,6 +17,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import eu.hansolo.scorepost.core.toJsonText
+import eu.hansolo.scorepost.core.itemGroupsOf
+import eu.hansolo.scorepost.core.Selection
+import eu.hansolo.scorepost.core.ItemGroups
 import eu.hansolo.scorepost.core.CanvasFormat
 import eu.hansolo.scorepost.core.DrawItem
 import eu.hansolo.scorepost.core.LeagueEntry
@@ -84,7 +88,40 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         private set
 
     /** The item picked in the preview while arranging. */
-    var selected: String? by mutableStateOf<String?>(null)
+    /* The selected item (its settings are shown) and the ones picked in addition */
+    private var primary: String? by mutableStateOf<String?>(null)
+    private var extra: Set<String> by mutableStateOf(emptySet<String>())
+    private var groupCache: Map<String, ItemGroups> by mutableStateOf(emptyMap<String, ItemGroups>())
+    /** While on, a tap adds an item to the selection or takes it out. */
+    var multiSelect: Boolean by mutableStateOf(false)
+
+    /** Setting it drops what was picked in addition. */
+    var selected: String?
+        get() = primary
+        set(value) { primary = value; extra = emptySet() }
+
+    val pickedSeveral: Boolean get() = extra.isNotEmpty()
+
+    fun selection(league: String, kind: PostKind, existing: List<String>): Set<String> =
+        Selection(primary, extra).effective(groups(league, kind), existing)
+
+    fun toggleSelection(league: String, kind: PostKind, name: String) {
+        val next: Selection = Selection(primary, extra).toggled(name, groups(league, kind))
+        primary = next.primary
+        extra = next.extra
+    }
+
+    /** Groups are kept on this device, per league and kind of post. */
+    fun groups(league: String, kind: PostKind): ItemGroups {
+        val key = "groups.$league.${kind.key}"
+        return groupCache[key] ?: itemGroupsOf(preferences.getString(key, null))
+    }
+
+    fun setGroups(league: String, kind: PostKind, groups: ItemGroups) {
+        val key = "groups.$league.${kind.key}"
+        preferences.edit().putString(key, groups.toJsonText()).apply()
+        groupCache = groupCache + (key to groups)
+    }
     var saving: Boolean by mutableStateOf(false)
         private set
 
