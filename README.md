@@ -11,6 +11,9 @@ Native Android version of ScorePost. Kotlin, Jetpack Compose, minSdk 29.
 2. Tests: `./gradlew :core:test`
 3. Run `app` on a device.
 
+## What's New (0.29)
+- **Big jersey number:** in Player of the Match the Number size now goes up to 300 %. Together with Visibility it makes a ghost number over the photo.
+
 ## What's New (0.28)
 - **Several items at once:** in Elements (move mode), switch on **Several** next to the item names, then tap the items. Drag or use the arrows to move them together, **align** their edges or middles, **distribute** them evenly, or reset them.
 - **Groups:** group items to select and move them as one. Groups are kept on this device per league and kind of post; they are not part of the package.

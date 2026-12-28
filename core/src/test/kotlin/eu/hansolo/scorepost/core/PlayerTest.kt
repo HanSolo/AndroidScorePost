@@ -1,5 +1,6 @@
 package eu.hansolo.scorepost.core
 
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -16,6 +17,20 @@ class PlayerTest {
     ) { text, _, size -> text.length * size * 0.5 }
 
     private fun Post.labels(): List<DrawItem.Label> = items.filterIsInstance<DrawItem.Label>()
+
+    @Test
+    fun aNumberAboveFullSizeGrowsAroundItsCenter() {
+        fun number(scale: Double): Slot = library()
+            .setPartLook("L", PostKind.PLAYER, "number", "scale", JsonPrimitive(scale))
+            .compose().slots.first { it.kind == SlotKind.NUMBER }
+        val full: Slot = number(1.0)
+        val big: Slot = number(3.0)
+        assertEquals(full.box.height * 3, big.box.height, 1e-6)
+        assertEquals(full.box.midX, big.box.midX, 1e-6)
+        assertEquals(full.box.midY, big.box.midY, 1e-6)
+        assertEquals(full.fontScale, big.fontScale, 1e-9)
+        assertEquals(full.fontScale * 0.5, number(0.5).fontScale, 1e-9)
+    }
 
     @Test
     fun showsTitleNamesNumberAndFourStats() {

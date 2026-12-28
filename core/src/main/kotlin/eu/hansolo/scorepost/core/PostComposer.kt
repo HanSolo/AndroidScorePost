@@ -255,7 +255,14 @@ object PostComposer {
                     (part(slot.kind).double("scale") ?: ((text.double("nameScale") ?: 1.0) * PlayerLayout.FIRST_NAME_RATIO)))
                 SlotKind.LAST_NAME ->
                     slot.copy(fontScale = slot.fontScale * (part(slot.kind).double("scale") ?: text.double("nameScale") ?: 1.0))
-                SlotKind.NUMBER -> slot.copy(fontScale = slot.fontScale * (part(slot.kind).double("scale") ?: 1.0))
+                SlotKind.NUMBER -> {
+                    val factor: Double = part(slot.kind).double("scale") ?: 1.0
+                    // Up to 100 % the text shrinks in its frame. Above, the frame grows around its center (the canvas
+                    // cuts off what sticks out), so the number can cover the photo.
+                    if (factor <= 1) slot.copy(fontScale = slot.fontScale * factor)
+                    else slot.copy(box = Box(slot.box.midX - slot.box.width * factor / 2, slot.box.midY - slot.box.height * factor / 2,
+                                             slot.box.width * factor, slot.box.height * factor))
+                }
                 in PlayerLayout.values -> slot.copy(fontScale = slot.fontScale * (part(slot.kind).double("scale") ?: scoreScale))
                 in PlayerLayout.labels ->
                     slot.copy(fontScale = slot.fontScale * (part(slot.kind).double("scale") ?: text.double("labelScale") ?: 1.0))

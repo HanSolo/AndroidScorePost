@@ -327,7 +327,7 @@ private fun Element(on: Inspector, picked: String, titleUnit: Double) {
                          PartSize(fallback = nameScale, range = 0.3f..1.5f))
         }
         "number" -> {
-            PartControls(on, "number", PartSize(range = 0.3f..1.0f))
+            PartControls(on, "number", PartSize(range = 0.3f..3.0f))
             SizeSetting("Visibility", on.text.number("numberOpacity") ?: 0.3, 0.05f..1.0f, 0.3) { on.textNumber("numberOpacity", it) }
         }
         else -> if (picked.startsWith("stat")) {

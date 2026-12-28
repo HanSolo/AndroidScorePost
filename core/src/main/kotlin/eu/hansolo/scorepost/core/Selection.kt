@@ -72,9 +72,11 @@ fun dragged(items: List<Movable>, others: List<Movable>, starts: Map<String, Off
                                              gridStep, safeZone)
         return Dragged(mapOf(primary.name to snapped.offset), snapped)
     }
-    val left: Double   = items.minOf { it.box.x }
-    val top: Double    = items.minOf { it.box.y }
-    val frame = Box(left, top, items.maxOf { it.box.right } - left, items.maxOf { it.box.bottom } - top)
+    // The layout frames where they are now; a number grown beyond its area does not widen the group
+    val placed: List<Box> = items.map { it.base.moved(startOf(it).dx * format.width, startOf(it).dy * format.height) }
+    val left: Double   = placed.minOf { it.x }
+    val top: Double    = placed.minOf { it.y }
+    val frame = Box(left, top, placed.maxOf { it.right } - left, placed.maxOf { it.bottom } - top)
     val snapped: Snapped = Snapping.snap(Movable("", false, frame, frame), delta, others, format, gridStep, safeZone)
     var dx: Double = snapped.offset.dx
     var dy: Double = snapped.offset.dy
