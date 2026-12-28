@@ -11,6 +11,9 @@ Native Android version of ScorePost. Kotlin, Jetpack Compose, minSdk 29.
 2. Tests: `./gradlew :core:test`
 3. Run `app` on a device.
 
+## What's New (0.30)
+- While you type a slider value, the slider now follows as soon as the number is inside its range.
+
 ## What's New (0.29)
 - **Big jersey number:** in Player of the Match the Number size now goes up to 300 %. Together with Visibility it makes a ghost number over the photo.
 

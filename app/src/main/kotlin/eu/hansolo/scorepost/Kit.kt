@@ -156,7 +156,8 @@ internal fun SizeSetting(label: String, value: Double, range: ClosedFloatingPoin
         var typing: Boolean by remember { mutableStateOf(false) }
         val focus: FocusManager = LocalFocusManager.current
         NumberField((position.floatValue * 100).roundToInt(), negative = range.start < 0f,
-                    description = "$label in percent", onFocus = { typing = it }) { typed: Int ->
+                    description = "$label in percent", onFocus = { typing = it },
+                    inRange = { it / 100f in range }) { typed: Int ->
             val next: Float = (typed / 100f).coerceIn(range.start, range.endInclusive)
             position.floatValue = next
             save.value(next.toDouble())
@@ -174,27 +175,35 @@ internal fun SizeSetting(label: String, value: Double, range: ClosedFloatingPoin
 
 /**
  * A small field for a whole number. Its content is selected when it gets the focus, so the first digit replaces the
- * old number. [onTyped] gets a changed number when the field is left.
+ * old number. While typing, [onTyped] gets every number for which [inRange] is true, and the text is left as typed;
+ * any other number arrives when the field is left, where the caller limits it.
  */
 @Composable
 private fun NumberField(number: Int, negative: Boolean, description: String, onFocus: (Boolean) -> Unit,
-                        onTyped: (Int) -> Unit) {
+                        inRange: (Int) -> Boolean, onTyped: (Int) -> Unit) {
     val focus: FocusManager = LocalFocusManager.current
     var focused: Boolean by remember { mutableStateOf(false) }
     var field: TextFieldValue by remember { mutableStateOf(TextFieldValue(number.toString())) }
-    LaunchedEffect(number, focused) {
+    LaunchedEffect(focused) {
         if (focused) {
             // After the tap has placed the cursor
             delay(50)
             field = field.copy(selection = TextRange(0, field.text.length))
-        } else {
-            field = TextFieldValue(number.toString())
         }
+    }
+    // Only a field that is not being typed in follows the slider
+    LaunchedEffect(number, focused) {
+        if (!focused) field = TextFieldValue(number.toString())
     }
     BasicTextField(
         value           = field,
         onValueChange   = { value: TextFieldValue ->
-            if (value.text.length <= 4 && value.text.all { it.isDigit() || (negative && it == '-') }) field = value
+            if (value.text.length <= 4 && value.text.all { it.isDigit() || (negative && it == '-') }) {
+                val changed: Boolean = value.text != field.text
+                field = value
+                // Moving the cursor is no input
+                if (changed) value.text.toIntOrNull()?.let { if (inRange(it)) onTyped(it) }
+            }
         },
         singleLine      = true,
         textStyle       = MaterialTheme.typography.bodySmall.copy(textAlign = TextAlign.End,
