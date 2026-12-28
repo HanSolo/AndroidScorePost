@@ -11,6 +11,9 @@ Native Android version of ScorePost. Kotlin, Jetpack Compose, minSdk 29.
 2. Tests: `./gradlew :core:test`
 3. Run `app` on a device.
 
+## What's New (0.31)
+- Player of the Match: the first and last name now have frames of the same height, as on iOS. The sizes look as before; the selection frame of the first name is taller.
+
 ## What's New (0.30)
 - While you type a slider value, the slider now follows as soon as the number is inside its range.
 

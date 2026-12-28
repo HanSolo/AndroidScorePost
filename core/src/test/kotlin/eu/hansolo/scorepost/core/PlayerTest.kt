@@ -19,6 +19,25 @@ class PlayerTest {
     private fun Post.labels(): List<DrawItem.Label> = items.filterIsInstance<DrawItem.Label>()
 
     @Test
+    fun theSamePercentageGivesBothNamesTheSameSize() {
+        fun sizes(scale: Double?): Pair<Double, Double> {
+            var changed: Library = library().setPlayer("L") { it.copy(lastName = "Eve") }
+            if (scale != null) listOf("first", "last").forEach {
+                changed = changed.setPartLook("L", PostKind.PLAYER, it, "scale", JsonPrimitive(scale))
+            }
+            val labels: List<DrawItem.Label> = changed.compose().labels()
+            return labels.first { it.text == "Ada" }.size to labels.first { it.text == "Eve" }.size
+        }
+        val usual: Pair<Double, Double> = sizes(null)
+        assertEquals(usual.second * PlayerLayout.FIRST_NAME_RATIO, usual.first, 1e-6)
+        val half: Pair<Double, Double> = sizes(0.5)
+        assertEquals(half.second, half.first, 1e-6)
+        val larger: Pair<Double, Double> = sizes(1.4)
+        assertEquals(larger.second, larger.first, 1e-6)
+        assertTrue(larger.second > sizes(1.0).second)
+    }
+
+    @Test
     fun aNumberAboveFullSizeGrowsAroundItsCenter() {
         fun number(scale: Double): Slot = library()
             .setPartLook("L", PostKind.PLAYER, "number", "scale", JsonPrimitive(scale))

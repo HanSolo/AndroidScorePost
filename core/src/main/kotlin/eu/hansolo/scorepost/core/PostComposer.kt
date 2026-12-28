@@ -249,12 +249,15 @@ object PostComposer {
                     val y: Double = if (orientation != Orientation.HORIZONTAL_TOP) r.y + r.height - height else r.y
                     slot.copy(box = Box(r.midX - width / 2, y, width, height))
                 }
-                // The frame of the first name is lower; the inverse factor makes equal percentages give equal sizes.
-                // Without an own value it keeps the ratio, so the default looks as before.
-                SlotKind.FIRST_NAME -> slot.copy(fontScale = slot.fontScale / PlayerLayout.FIRST_NAME_RATIO *
-                    (part(slot.kind).double("scale") ?: ((text.double("nameScale") ?: 1.0) * PlayerLayout.FIRST_NAME_RATIO)))
-                SlotKind.LAST_NAME ->
-                    slot.copy(fontScale = slot.fontScale * (part(slot.kind).double("scale") ?: text.double("nameScale") ?: 1.0))
+                // Same frames, so the same percentage gives the same size. By default the first name keeps its ratio.
+                SlotKind.FIRST_NAME, SlotKind.LAST_NAME -> {
+                    val ratio: Double = if (slot.kind == SlotKind.FIRST_NAME) PlayerLayout.FIRST_NAME_RATIO else 1.0
+                    val factor: Double = part(slot.kind).double("scale") ?: ((text.double("nameScale") ?: 1.0) * ratio)
+                    // Above 100 % the frame grows in height around its center
+                    if (factor <= 1) slot.copy(fontScale = slot.fontScale * factor)
+                    else slot.copy(box = Box(slot.box.x, slot.box.midY - slot.box.height * factor / 2,
+                                             slot.box.width, slot.box.height * factor))
+                }
                 SlotKind.NUMBER -> {
                     val factor: Double = part(slot.kind).double("scale") ?: 1.0
                     // Up to 100 % the text shrinks in its frame. Above, the frame grows around its center (the canvas

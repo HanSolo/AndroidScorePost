@@ -115,7 +115,8 @@ internal object PlayerLayout {
         val last: Double = names.height * 0.38
         val gap: Double = names.height * 0.02
         val top: Double = names.midY - (first + gap + last) / 2
-        slots.add(Slot(SlotKind.FIRST_NAME, Box(names.x, top, names.width, first)))
+        // Both names get a frame of the same height; the first name is centered where its lower frame used to be
+        slots.add(Slot(SlotKind.FIRST_NAME, Box(names.x, top + first / 2 - last / 2, names.width, last)))
         slots.add(Slot(SlotKind.LAST_NAME, Box(names.x, top + first + gap, names.width, last)))
         if (n == 0) return slots
 
