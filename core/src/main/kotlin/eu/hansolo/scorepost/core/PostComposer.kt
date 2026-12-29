@@ -376,6 +376,15 @@ object PostComposer {
                                         fontOf(slot.kind), tracking, format, measurer))
         }
 
+        // First and last name keep their size ratio: the stronger shrink of the two applies to both
+        val nameShrink: Double = slots
+            .filter { it.kind == SlotKind.FIRST_NAME || it.kind == SlotKind.LAST_NAME }
+            .filter { string(it.kind).isNotEmpty() }
+            .minOfOrNull { slot ->
+                val wanted: Double = slot.box.height * slot.fontScale
+                if (wanted > 0) shrunk(string(slot.kind), fontOf(slot.kind), wanted, slot.box.width) / wanted else 1.0
+            } ?: 1.0
+
         for (slot in slots) {
             when (slot.kind) {
                 SlotKind.HOME_LOGO -> logoOrName(slot, league.homeTeam)
@@ -440,7 +449,8 @@ object PostComposer {
                         in PlayerLayout.labels -> labelSize
                         else                   -> slot.box.height * slot.fontScale
                     }
-                    val size: Double = shrunk(value, font, wanted, slot.box.width)
+                    val size: Double = if (slot.kind == SlotKind.FIRST_NAME || slot.kind == SlotKind.LAST_NAME) wanted * nameShrink
+                                       else shrunk(value, font, wanted, slot.box.width)
                     items.add(DrawItem.Label(
                         slot.box, value, font, size, ink(slot.kind), edge(slot), size * OUTLINE * borderFactor(slot),
                         isHollow(slot.kind),

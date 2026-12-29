@@ -145,6 +145,44 @@ fun Library.setOffset(leagueId: String, kind: PostKind, format: CanvasFormat, na
     } else changeOffsets(leagueId) { all -> JsonObject(all + (prefix(kind, format) + name to value)) }
 }
 
+private fun Library.hasOffset(leagueId: String, kind: PostKind, format: CanvasFormat, name: String): Boolean {
+    val league: LeagueEntry = manifest.leagues.find { it.id == leagueId } ?: return false
+    return offsetsOf(league).containsKey(prefix(kind, format) + name)
+}
+
+/**
+ * After another overlay was chosen: what the user had moved keeps its relative position inside the content box of
+ * the layout ([before] to [after]). Items that already have a position in the new layout keep it. Not for Game Day.
+ */
+fun Library.carriedOffsets(leagueId: String, kind: PostKind, before: Post, after: Post): Library {
+    if (kind == PostKind.GAME_DAY) return this
+    fun content(post: Post): Box? {
+        if (post.movables.isEmpty()) return null
+        val x: Double = post.movables.minOf { it.base.x }
+        val y: Double = post.movables.minOf { it.base.y }
+        return Box(x, y, post.movables.maxOf { it.base.right } - x, post.movables.maxOf { it.base.bottom } - y)
+    }
+    val old: Box = content(before)?.takeIf { it.width > 0 && it.height > 0 } ?: return this
+    val new: Box = content(after)?.takeIf { it.width > 0 && it.height > 0 } ?: return this
+    // Where the moved items are, relative to the old content box; the name without the arrangement suffix
+    val moved: Map<String, Pair<Double, Double>> = before.movables.mapNotNull { movable ->
+        val offset: Offset = movable.limited(offset(leagueId, kind, before.format, movable.name), before.format)
+        if (offset.dx == 0.0 && offset.dy == 0.0) return@mapNotNull null
+        val x: Double = movable.base.midX + offset.dx * before.format.width
+        val y: Double = movable.base.midY + offset.dy * before.format.height
+        movable.name.substringBefore('|') to Pair((x - old.x) / old.width, (y - old.y) / old.height)
+    }.toMap()
+    return after.movables.fold(this) { library: Library, movable: Movable ->
+        val at: Pair<Double, Double> = moved[movable.name.substringBefore('|')] ?: return@fold library
+        if (library.hasOffset(leagueId, kind, after.format, movable.name)) return@fold library
+        val wanted = Offset((new.x + at.first * new.width - movable.base.midX) / after.format.width,
+                            (new.y + at.second * new.height - movable.base.midY) / after.format.height)
+        val offset: Offset = movable.limited(wanted, after.format)
+        if (abs(offset.dx) < 0.0005 && abs(offset.dy) < 0.0005) library
+        else library.setOffset(leagueId, kind, after.format, movable.name, offset)
+    }
+}
+
 /** Everything of this kind of post and format goes back to where the layout puts it. */
 fun Library.resetOffsets(leagueId: String, kind: PostKind, format: CanvasFormat): Library =
     if (kind == PostKind.GAME_DAY) editSetup(leagueId) { setup ->

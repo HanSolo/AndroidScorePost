@@ -157,7 +157,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun applyImport(overwrite: Boolean) {
         val pack: ScorePostPackage = pendingImport ?: return
         pendingImport = null
-        mutate { current ->
+        // The editor is back on screen before the import is stored: its fields start over afterwards, so they
+        // do not keep the old texts and write them over the imported ones
+        mutate(after = { restores++ }) { current ->
             history.clear()
             val result: ImportResult = LibraryImport(current, pack, overwrite, store::read).run()
             store.save(result.library, result.newFiles)
@@ -202,7 +204,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private var historyVersion: Int by mutableStateOf(0)
     private var looksVersion: Int by mutableStateOf(0)
 
-    /** Counts up with every undo and redo, so text fields take over the restored texts. */
+    /** Counts up with every undo, redo and import, so text fields take over the stored texts. */
     var restores: Int by mutableStateOf(0)
         private set
 
@@ -283,7 +285,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /** Stores the draft. A new overlay is used right away for the post it was imported from. */
-    fun saveOverlay(draft: OverlayDraft, leagueId: String, kind: PostKind) {
+    fun saveOverlay(draft: OverlayDraft, leagueId: String, kind: PostKind,
+                    follow: (Library, Library) -> Library = { _, next -> next }) {
         overlayDraft = null
         mutate { current ->
             history.clear()
@@ -294,6 +297,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 val fileName = "${UUID.randomUUID()}.png"
                 val next: Library = current.addOverlay(draft.id, draft.name, draft.format, draft.orientation, draft.box, fileName)
                     .useOverlay(leagueId, kind, draft.id)
+                    .let { follow(current, it) }
                 store.save(next, mapOf(fileName to data))
                 next
             }

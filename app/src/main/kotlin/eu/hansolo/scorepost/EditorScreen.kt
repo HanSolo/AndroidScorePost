@@ -111,7 +111,13 @@ fun EditorScreen(library: LibraryViewModel, editor: EditorViewModel) {
         }, onClose = { browsing = false })
     }
     library.overlayDraft?.let { draft: OverlayDraft ->
-        OverlayDialog(draft, { library.saveOverlay(it, league.id, editor.kind) }, { library.overlayDraft = null })
+        OverlayDialog(draft, { saved: OverlayDraft ->
+            val kind = editor.kind
+            val format: CanvasFormat = editor.inputs(target).format
+            library.saveOverlay(saved, league.id, kind) { current, next ->
+                editor.followed(library, league.id, kind, current, next, format, format)
+            }
+        }, { library.overlayDraft = null })
     }
 
     // Quick: photo and match. Design: everything.
@@ -167,7 +173,7 @@ fun EditorScreen(library: LibraryViewModel, editor: EditorViewModel) {
         // A fixed height, so the preview does not jump when the panel changes
         val tablet: Boolean = LocalConfiguration.current.smallestScreenWidthDp >= 600
         val heights: List<Int> = if (tablet) listOf(220, 380, 540) else listOf(220, 300, 380)
-        // Undo and redo start the fields over, so they show the restored texts
+        // Undo, redo and import start the fields over, so they show the stored texts
         key(panel, editor.kind, library.restores) {
             Column(Modifier.height(heights[editor.panelSize].dp).verticalScroll(rememberScrollState()),
                    verticalArrangement = Arrangement.spacedBy(6.dp)) {

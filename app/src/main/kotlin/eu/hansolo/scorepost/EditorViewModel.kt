@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import eu.hansolo.scorepost.core.carriedOffsets
 import eu.hansolo.scorepost.core.toJsonText
 import eu.hansolo.scorepost.core.itemGroupsOf
 import eu.hansolo.scorepost.core.Selection
@@ -184,6 +185,38 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         update(target, inputs(target).copy(homeScore = home.coerceIn(0, 199), awayScore = away.coerceIn(0, 199)))
 
     fun setFormat(target: Target, format: CanvasFormat) = update(target, inputs(target).copy(format = format))
+
+    /**
+     * Another overlay, or none: what the user moved follows the new layout, and without an imported overlay the
+     * format is 4:5 again (the format of an overlay only belongs to the overlay).
+     */
+    fun chooseOverlay(model: LibraryViewModel, target: Target, hadOverlay: Boolean, custom: Boolean,
+                      change: (Library) -> Library) {
+        val before: CanvasFormat = inputs(target).format
+        val after: CanvasFormat = if (hadOverlay && !custom) CanvasFormat.PORTRAIT_4X5 else before
+        if (after != before) setFormat(target, after)
+        model.edit { current: Library -> followed(model, target.league, target.kind, current, change(current), before, after) }
+    }
+
+    /** [next] with the moved items carried over from the layout of [current]. */
+    fun followed(model: LibraryViewModel, leagueId: String, kind: PostKind, current: Library, next: Library,
+                 before: CanvasFormat, after: CanvasFormat): Library {
+        // Only the frames matter here, and they do not depend on the measured text (except for a turned title)
+        val measurer = TextMeasurer { text, _, size -> text.length * size * 0.5 }
+        fun post(library: Library, format: CanvasFormat): Post? {
+            val league: LeagueEntry = library.manifest.leagues.find { it.id == leagueId } ?: return null
+            return PostComposer.compose(
+                PostRequest(library, league, kind, 0, 0, format) { name: String ->
+                    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(model.logoFile(name).path, options)
+                    if (options.outHeight > 0) options.outWidth.toDouble() / options.outHeight else null
+                }, measurer
+            )
+        }
+        val old: Post = post(current, before) ?: return next
+        val new: Post = post(next, after) ?: return next
+        return next.carriedOffsets(leagueId, kind, old, new)
+    }
 
     fun setTransform(target: Target, transform: PhotoTransform) {
         transforms = transforms + (target.photoKey to transform)

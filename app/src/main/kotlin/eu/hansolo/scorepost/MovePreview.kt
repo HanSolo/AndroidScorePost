@@ -104,6 +104,11 @@ fun MovePreview(scene: Scene, inputs: Inputs, target: Target, model: LibraryView
                 )
             }
             .pointerInput(scene, target, editor.selected, chosen, grid, step, safeZone) {
+                // A drag that was cut off because this block started over is stored, not left hanging
+                drag.value?.takeIf { it.down }?.let { cut: Drag ->
+                    drag.value = cut.copy(down = false)
+                    model.edit { it.setOffsets(league.id, target.kind, format, cut.offsets) }
+                }
                 val moved: Movable = scene.post.movables.find { it.name == editor.selected }
                     ?: scene.post.movables.find { it.name in chosen } ?: return@pointerInput
                 // Everything selected moves along; the dragged item alone snaps, and not to the ones that follow it

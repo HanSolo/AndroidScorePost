@@ -11,6 +11,15 @@ Native Android version of ScorePost. Kotlin, Jetpack Compose, minSdk 29.
 2. Tests: `./gradlew :core:test`
 3. Run `app` on a device.
 
+## What's New (0.37)
+- Moved texts and logos keep their relative place when you choose another overlay (not for Game Day).
+- Removing an overlay sets the format back to 4:5.
+- A long first or last name shrinks both names, so they keep their size ratio.
+
+## What's New (0.36)
+- After importing a package, the text fields of the editor show the imported texts.
+- A drag that is cut off (for example when the selection changes) keeps the new position.
+
 ## What's New (0.35)
 - Text borders now sit on the edge of the letters (half inside, half outside), so gaps and holes in digits stay open. Existing posts look a little different.
 - New **Border width** / **Line width** slider (20 to 200 %), for all texts together or for one text.

@@ -180,11 +180,13 @@ private fun OverlayControls(model: LibraryViewModel, library: Library, league: L
                 .map { it.id to "${it.name} (${CanvasFormat.of(it.format)?.label ?: it.format})" } +
             (IMPORT to "Import PNG…")
         Choice(current, options) { id: String ->
+            val had: Boolean = settings.overlay != null
+            fun choose(custom: Boolean, change: (Library) -> Library) = editor.chooseOverlay(model, target, had, custom, change)
             when (id) {
-                BUILT_IN -> model.edit { it.useBuiltInOverlay(league.id, kind) }
-                NONE     -> model.edit { it.useNoOverlay(league.id, kind) }
+                BUILT_IN -> choose(false) { it.useBuiltInOverlay(league.id, kind) }
+                NONE     -> choose(false) { it.useNoOverlay(league.id, kind) }
                 IMPORT   -> picker.launch(arrayOf("image/png"))
-                else     -> model.edit { it.useOverlay(league.id, kind, id) }
+                else     -> choose(true) { it.useOverlay(league.id, kind, id) }
             }
         }
         settings.overlay?.let { overlay ->
