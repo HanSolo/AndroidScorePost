@@ -25,7 +25,6 @@ import eu.hansolo.scorepost.core.CanvasFormat
 import eu.hansolo.scorepost.core.DrawItem
 import eu.hansolo.scorepost.core.LeagueEntry
 import eu.hansolo.scorepost.core.Library
-import eu.hansolo.scorepost.core.PhotoAdjust
 import eu.hansolo.scorepost.core.PhotoInfo
 import eu.hansolo.scorepost.core.PhotoTransform
 import eu.hansolo.scorepost.core.Post
@@ -37,6 +36,9 @@ import java.io.File
 import java.util.UUID
 import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -62,6 +64,22 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var cachedAdjusted: Pair<String, Bitmap>? = null
     private var cachedBackdrop: Pair<String, Bitmap>? = null
     private var cachedFonts: Pair<List<String>, Fonts>? = null
+    @Volatile private var cachedDenoised: Pair<String, Bitmap>? = null
+    private var denoiseKey: String? = null
+    private var denoiseJob: Job? = null
+    private var moveHintJob: Job? = null
+    /** ISO of the picked photos, as far as the files said; not kept for the next start. */
+    private var isoByPhoto: Map<String, Int> by mutableStateOf(emptyMap<String, Int>())
+
+    fun photoIso(target: Target): Int? = isoByPhoto[target.photoKey]
+
+    /** True for a moment after one of the first photos was picked: it can be moved and zoomed. */
+    var moveHint: Boolean by mutableStateOf(false)
+        private set
+
+    /** Counts up when a noise reduced photo is ready, so the preview is rebuilt. */
+    var denoiseVersion: Int by mutableStateOf(0)
+        private set
 
     var kind: PostKind by mutableStateOf(PostKind.HALFTIME)
     var status: String? by mutableStateOf(null)
@@ -226,11 +244,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun removePhoto(target: Target) {
         adopt(target)
         File(photos, target.photoKey).delete()
+        isoByPhoto = isoByPhoto - target.photoKey
         preferences.edit().remove("${target.photoKey}.note").apply()
         setTransform(target, PhotoTransform())
         cachedPhoto = null
         cachedAdjusted = null
         cachedBackdrop = null
+        cachedDenoised = null
         photoVersion++
     }
 
@@ -243,11 +263,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     /** Keeps a copy of the picked photo, so it is still there after the app was closed. */
     fun pickPhoto(target: Target, uri: Uri, name: String = "") {
         viewModelScope.launch {
+            var iso: Int? = null
             try {
                 withContext(Dispatchers.IO) {
                     val temporary = File(photos, "${target.photoKey}.tmp")
                     val resolver: ContentResolver = getApplication<Application>().contentResolver
                     var note: String? = null
+                    iso = PhotoFiles.iso(resolver, uri)
                     if (PhotoFiles.isRaw(name)) {
                         // Only the embedded preview is kept, not the RAW data
                         val picture: Bitmap = PhotoFiles.rawImage(resolver, uri, MAX_PHOTO)
@@ -265,9 +287,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 cachedPhoto = null
                 cachedAdjusted = null
                 cachedBackdrop = null
+                cachedDenoised = null
                 setTransform(target, PhotoTransform())
                 status = null
+                isoByPhoto = iso?.let { isoByPhoto + (target.photoKey to it) } ?: (isoByPhoto - target.photoKey)
                 photoVersion++
+                showMoveHint()
             } catch (e: Exception) {
                 status = "The photo could not be read."
             } catch (e: OutOfMemoryError) {
@@ -275,6 +300,20 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
     }
+
+    private fun showMoveHint() {
+        val shown: Int = preferences.getInt("moveHintCount", 0)
+        if (shown >= MOVE_HINTS) return
+        preferences.edit().putInt("moveHintCount", shown + 1).apply()
+        moveHint = true
+        moveHintJob?.cancel()
+        moveHintJob = viewModelScope.launch {
+            delay(2400)
+            moveHint = false
+        }
+    }
+
+    fun hideMoveHint() { moveHint = false }
 
     /** Composes the post and loads its images. Call off the main thread. */
     @Synchronized
@@ -306,7 +345,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             bitmap?.let { name to it }
         }.toMap()
         val original: Bitmap? = photo(target)
-        val photo: Bitmap? = original?.let { adjusted(target, it, post.brightness, post.contrast) }
+        // Noise reduction takes a moment: until it is ready the preview shows the photo without it
+        val key = "${target.photoKey}.$photoVersion.${post.denoise}"
+        val wanted: Boolean = post.denoise > 0.004
+        val cleaned: Bitmap? = cachedDenoised?.takeIf { wanted && it.first == key }?.second
+        if (wanted && cleaned == null && original != null) requestDenoise(key, original, post.denoise)
+        val photo: Bitmap? = original?.let { adjusted(target, cleaned ?: it, post.brightness, post.contrast) }
+        val finished: (() -> Bitmap)? = if (!wanted || cleaned != null || original == null) null else {
+            { PhotoAdjusted.of(PhotoAdjusted.denoised(original, post.denoise) { true }!!, post.brightness, post.contrast) }
+        }
         // The blurred backdrop is made from the photo as it was taken, as on iOS
         val backdrop: Bitmap? = original?.let {
             val key = "${target.photoKey}.$photoVersion.${post.format.key}.${post.photoMono}"
@@ -314,7 +361,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 ?: PostRenderer.backdrop(it, post.format.width, post.format.height, post.photoMono)
                     .also { made -> cachedBackdrop = Pair(key, made) }
         }
-        return Scene(post, bitmaps, photo, backdrop, fonts)
+        return Scene(post, bitmaps, photo, backdrop, fonts, finished)
     }
 
     /** The same scene with the layout of [library], reusing the loaded images. Cheap enough while dragging. */
@@ -327,28 +374,41 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 scene.images[name]?.let { it.width.toDouble() / it.height }
             }, measurer
         )
-        return Scene(post, scene.images, scene.photo, scene.backdrop, scene.fonts)
+        return Scene(post, scene.images, scene.photo, scene.backdrop, scene.fonts, scene.finished)
     }
 
-    /** A changed copy of the photo; the picked photo itself stays as it is. Worked in strips to save memory. */
+    /** A changed copy of the photo; the picked photo itself stays as it is. */
     private fun adjusted(target: Target, photo: Bitmap, brightness: Double, contrast: Double): Bitmap {
         if (brightness == 0.0 && contrast == 0.0) {
             cachedAdjusted = null
             return photo
         }
-        val key = "${target.photoKey}.$photoVersion.$brightness.$contrast"
+        val key = "${target.photoKey}.$photoVersion.$brightness.$contrast.${System.identityHashCode(photo)}"
         cachedAdjusted?.let { if (it.first == key) return it.second }
-        val table: IntArray = PhotoAdjust.table(brightness, contrast)
-        val result: Bitmap = Bitmap.createBitmap(photo.width, photo.height, Bitmap.Config.ARGB_8888)
-        val strip = IntArray(photo.width * STRIP)
-        for (top in 0 until photo.height step STRIP) {
-            val rows: Int = minOf(STRIP, photo.height - top)
-            photo.getPixels(strip, 0, photo.width, 0, top, photo.width, rows)
-            PhotoAdjust.apply(strip, photo.width * rows, table)
-            result.setPixels(strip, 0, photo.width, 0, top, photo.width, rows)
+        return PhotoAdjusted.of(photo, brightness, contrast).also { cachedAdjusted = Pair(key, it) }
+    }
+
+    /** Calculates in the background after a short pause, so that only the last setting of a slider is worked on. */
+    private fun requestDenoise(key: String, photo: Bitmap, strength: Double) {
+        viewModelScope.launch {
+            if (denoiseKey == key && denoiseJob?.isActive == true) return@launch
+            denoiseJob?.cancel()
+            denoiseKey = key
+            denoiseJob = viewModelScope.launch {
+                delay(250)
+                try {
+                    val result: Bitmap? = withContext(Dispatchers.Default) {
+                        PhotoAdjusted.denoised(photo, strength) { isActive }
+                    }
+                    if (result != null) {
+                        cachedDenoised = Pair(key, result)
+                        denoiseVersion++
+                    }
+                } catch (e: OutOfMemoryError) {
+                    status = "Not enough memory for the noise reduction."
+                }
+            }
         }
-        cachedAdjusted = Pair(key, result)
-        return result
     }
 
     private fun photo(target: Target): Bitmap? {
@@ -377,7 +437,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val jpeg: Boolean = this.jpeg
         viewModelScope.launch {
             status = try {
-                withContext(Dispatchers.IO) { write(scene, transform, jpeg) }
+                // The saved picture always has exactly the chosen noise reduction
+                val ready: Scene = withContext(Dispatchers.Default) {
+                    scene.finished?.let {
+                        Scene(scene.post, scene.images, it(), scene.backdrop, scene.fonts)
+                    } ?: scene
+                }
+                withContext(Dispatchers.IO) { write(ready, transform, jpeg) }
                 "Saved to Pictures/ScorePost."
             } catch (e: Exception) {
                 "Saving failed: ${e.message}"
@@ -412,6 +478,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private companion object {
         const val MAX_PHOTO: Int = 4096
-        const val STRIP: Int = 128
+        const val MOVE_HINTS: Int = 4
     }
 }

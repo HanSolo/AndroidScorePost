@@ -72,7 +72,9 @@ class Post(val format: CanvasFormat, val items: List<DrawItem>, val slots: List<
            /** -1 to 1, applied to the photo itself, not to the blurred copy behind it. */
            val brightness: Double = 0.0, val contrast: Double = 0.0,
            /** Size of the title at a text scale of 1, compared with the title of a halftime post. */
-           val titleSizeUnit: Double = 1.0)
+           val titleSizeUnit: Double = 1.0,
+           /** Noise reduction of the photo, 0 to 1. */
+           val denoise: Double = 0.0)
 
 data class PostRequest(
     val library   : Library,
@@ -442,7 +444,8 @@ object PostComposer {
         }.filter { movable -> isVisible(movable.name, league) }
         return Post(format, items, slots, look.bool("photoMono") == true, look.string("photoTintHex"),
                     look.double("photoTintAmount") ?: 0.6, movables,
-                    look.double("photoBrightness") ?: 0.0, look.double("photoContrast") ?: 0.0, titleSizeUnit = titleUnit)
+                    look.double("photoBrightness") ?: 0.0, look.double("photoContrast") ?: 0.0, titleSizeUnit = titleUnit,
+                    denoise = look.double("photoDenoise") ?: 0.0)
     }
 
     /** Logos above the scores exist only in horizontal arrangements; then there is a "vs" to design. */

@@ -1,5 +1,14 @@
 package eu.hansolo.scorepost
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import eu.hansolo.scorepost.core.SnappedPhoto
 import android.net.Uri
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.semantics
@@ -75,7 +84,7 @@ fun EditorScreen(library: LibraryViewModel, editor: EditorViewModel) {
     val target = Target(league.id, editor.kind, league.homeTeam)
     val inputs: Inputs = editor.inputs(target)
     val scene: Scene? by produceState<Scene?>(null, content, target, inputs.homeScore, inputs.awayScore, inputs.format,
-                                              editor.photoVersion) {
+                                              editor.photoVersion, editor.denoiseVersion) {
         value = withContext(Dispatchers.Default) {
             try {
                 editor.scene(content, league, target, inputs.homeScore, inputs.awayScore, inputs.format, library::logoFile)
@@ -144,6 +153,7 @@ fun EditorScreen(library: LibraryViewModel, editor: EditorViewModel) {
             scene?.let { drawn: Scene ->
                 if (moving && !editor.comparing) MovePreview(drawn, inputs, target, library, content, league, editor)
                 else Preview(drawn, inputs, target, editor.safeZone, editor)
+                if (!moving) MoveHint(editor.moveHint)
             }
         }
         if (editor.designMode) EditBar(library, league, editor)
@@ -274,14 +284,42 @@ private fun EditBar(library: LibraryViewModel, league: LeagueEntry, editor: Edit
 private fun Preview(scene: Scene, inputs: Inputs, target: Target, safeZone: Boolean, editor: EditorViewModel) {
     val format: CanvasFormat = scene.post.format
     val haptic = LocalHapticFeedback.current
+    // The gesture as the fingers move it; what is shown and stored may be snapped to the middle
+    var raw: PhotoTransform? by remember { mutableStateOf<PhotoTransform?>(null) }
+    var pinched: Boolean by remember { mutableStateOf(false) }
+    var guides: Pair<Boolean, Boolean> by remember { mutableStateOf(Pair(false, false)) }
     Canvas(
         Modifier.aspectRatio(format.width.toFloat() / format.height)
+            // Watches every touch: the start of a gesture and its end
+            .pointerInput(target) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    editor.hideMoveHint()
+                    raw = null
+                    pinched = false
+                    do {
+                        val event: PointerEvent = awaitPointerEvent()
+                    } while (event.changes.any { it.pressed })
+                    guides = Pair(false, false)
+                }
+            }
             .pointerInput(scene, target) {
                 val photo = scene.photo ?: return@pointerInput
                 detectTransformGestures { _, pan, zoom, _ ->
                     val factor: Double = format.width.toDouble() / size.width
-                    editor.setTransform(target, editor.inputs(target).transform.changed(zoom.toDouble(), pan.x * factor, pan.y * factor,
-                                                                          photo.width, photo.height, format))
+                    val before: PhotoTransform = editor.inputs(target).transform
+                    val moved: PhotoTransform = (raw ?: before).changed(zoom.toDouble(), pan.x * factor, pan.y * factor,
+                                                                        photo.width, photo.height, format)
+                    raw = moved
+                    if (zoom != 1f) pinched = true
+                    val snapped: SnappedPhoto = moved.snapped(pinched, 10.dp.toPx() * factor, photo.width, photo.height, format)
+                    // A short buzz when the photo catches a line or its start size
+                    if ((snapped.vertical && !guides.first) || (snapped.horizontal && !guides.second) ||
+                        (pinched && snapped.transform.scale == 1.0 && before.scale != 1.0)) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    guides = Pair(snapped.vertical, snapped.horizontal)
+                    editor.setTransform(target, snapped.transform)
                 }
             }
             .pointerInput(target) {
@@ -298,7 +336,23 @@ private fun Preview(scene: Scene, inputs: Inputs, target: Target, safeZone: Bool
             PostRenderer.draw(native, scene, inputs.transform, editor.comparing)
             native.restore()
         }
+        // Cyan like the guides of the items
+        if (guides.first) drawLine(Color.Cyan, Offset(size.width / 2, 0f), Offset(size.width / 2, size.height), 1.5.dp.toPx())
+        if (guides.second) drawLine(Color.Cyan, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), 1.5.dp.toPx())
         if (safeZone) drawSafeZone(format)
+    }
+}
+
+/** Shown over the preview after a photo was picked. It lets all touches through. */
+@Composable
+private fun MoveHint(visible: Boolean) {
+    AnimatedVisibility(visible, enter = fadeIn(), exit = fadeOut()) {
+        Column(Modifier.background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                   .padding(horizontal = 16.dp, vertical = 12.dp),
+               horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("✥", color = Color.White, style = MaterialTheme.typography.displaySmall)
+            Text("Drag to move, pinch to zoom", color = Color.White, style = MaterialTheme.typography.labelMedium)
+        }
     }
 }
 

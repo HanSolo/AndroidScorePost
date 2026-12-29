@@ -11,6 +11,16 @@ Native Android version of ScorePost. Kotlin, Jetpack Compose, minSdk 29.
 2. Tests: `./gradlew :core:test`
 3. Run `app` on a device.
 
+## What's New (0.34)
+- When you pick a photo taken at ISO 6400 or higher, the Photo tab says so and offers **Apply**, which sets noise reduction to 40 %.
+
+## What's New (0.33)
+- The photo snaps to the middle of the canvas while you move it (cyan lines), and back to its start size when you pinch close to 100 %.
+- After picking a photo, a short hint shows that it can be moved and zoomed (for the first four photos).
+
+## What's New (0.32)
+- **Noise reduction** for high-ISO photos from sports halls: a new slider below brightness and contrast on the Photo tab, saved per kind of post. It is worked out in the background, so the preview follows after a moment.
+
 ## What's New (0.31)
 - Player of the Match: the first and last name now have frames of the same height, as on iOS. The sizes look as before; the selection frame of the first name is taller.
 

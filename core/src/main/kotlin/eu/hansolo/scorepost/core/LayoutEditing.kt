@@ -213,7 +213,8 @@ fun Library.setPartLook(leagueId: String, kind: PostKind, part: String, field: S
 fun Library.setPlayerPart(leagueId: String, part: String, field: String, value: JsonPrimitive?): Library =
     setPartLook(leagueId, PostKind.PLAYER, part, field, value)
 
-/** Brightness or contrast of the photo of this kind of post; 0 is not stored. [key] is "photoBrightness" or "photoContrast". */
+/** Brightness, contrast or noise reduction of the photo of this kind of post; 0 is not stored.
+ *  [key] is "photoBrightness", "photoContrast" or "photoDenoise". */
 fun Library.setPhotoAdjust(leagueId: String, kind: PostKind, key: String, value: Double): Library {
     val limited: Double = value.coerceIn(-1.0, 1.0)
     return editLook(leagueId, kind, mapOf(key to if (abs(limited) < 0.005) null else JsonPrimitive(limited)))

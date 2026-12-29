@@ -92,6 +92,56 @@ data class PhotoInfo(val rating: Int?, val orientation: Int, val previews: List<
                              previews.distinct().sortedBy { it.length })
         }
 
+        /** The ISO the photo was taken with, from a JPEG or a file built like TIFF (NEF, DNG, CR2, ARW); null if not said. */
+        fun iso(source: ByteSource): Int? = try {
+            tiffStart(source)?.let { iso(source, it) }
+        } catch (e: Exception) {
+            null
+        }
+
+        /** Where the TIFF structure with the EXIF data begins: at once, or inside the APP1 segment of a JPEG. */
+        private fun tiffStart(source: ByteSource): Long? {
+            if (source.size < 8) return null
+            val head: ByteArray = source.read(0, 2)
+            if (head[0] == head[1] && (head[0] == 'I'.code.toByte() || head[0] == 'M'.code.toByte())) return 0L
+            if (head[0] != 0xFF.toByte() || head[1] != 0xD8.toByte()) return null
+            var at = 2L
+            while (at + 10 <= source.size) {
+                val marker: ByteArray = source.read(at, 4)
+                val kind: Int = marker[1].toInt() and 0xFF
+                // The picture itself starts: no EXIF data
+                if (marker[0] != 0xFF.toByte() || kind == 0xDA || kind == 0xD9) return null
+                if (kind == 0xE1 && source.read(at + 4, 6).decodeToString() == "Exif\u0000\u0000") return at + 10
+                at += 2 + (((marker[2].toInt() and 0xFF) shl 8) or (marker[3].toInt() and 0xFF))
+            }
+            return null
+        }
+
+        private fun iso(source: ByteSource, base: Long): Int? {
+            val head: ByteArray = source.read(base, 8)
+            val little: Boolean = head[0] == 'I'.code.toByte()
+            fun number(bytes: ByteArray, at: Int, count: Int): Long = (0 until count).fold(0L) { sum, i ->
+                sum or ((bytes[at + i].toLong() and 0xFF) shl (8 * if (little) i else count - 1 - i))
+            }
+            /* The value of a short or long tag in the directory at [start], counted from [base] */
+            fun find(start: Long, wanted: Int): Long? {
+                if (start <= 0 || base + start + 2 > source.size) return null
+                val count: Int = number(source.read(base + start, 2), 0, 2).toInt()
+                if (count > 1000 || base + start + 2 + count * 12L > source.size) return null
+                val entries: ByteArray = source.read(base + start + 2, count * 12)
+                val index: Int = (0 until count).firstOrNull { number(entries, it * 12, 2).toInt() == wanted } ?: return null
+                val short: Boolean = number(entries, index * 12 + 2, 2).toInt() == 3
+                return number(entries, index * 12 + 8, if (short) 2 else 4)
+            }
+            val first: Long = number(head, 4, 4)
+            val exif: Long? = find(first, 0x8769)
+            fun tag(wanted: Int): Long? = exif?.let { find(it, wanted) } ?: find(first, wanted)
+            var value: Long = tag(0x8827) ?: 0
+            // 65535 means "more than fits here": then the recommended exposure index or the ISO speed says it
+            if (value == 0L || value == 65535L) value = tag(0x8833) ?: tag(0x8832) ?: value
+            return value.takeIf { it in 1..10_000_000L }?.toInt()
+        }
+
         /** Sony writes no XMP: the stars are tag 0x2002 of its MakerNote (IFD0, Exif IFD, MakerNote). */
         private fun sonyRating(source: ByteSource, little: Boolean, first: Long, number: (ByteArray, Int, Int) -> Long): Int? {
             /* The type and the 4 value bytes of the tag in the directory at [start] */

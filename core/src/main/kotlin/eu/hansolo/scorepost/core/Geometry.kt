@@ -57,6 +57,9 @@ enum class LogoSize(val rowHeight: Double, val rowWidth: Double, val columnScale
 }
 
 /** Zoom and pan of the photo, the same rules as PhotoTransform.swift. */
+/** [vertical] and [horizontal]: the middle of the photo sits on that middle line of the canvas. */
+data class SnappedPhoto(val transform: PhotoTransform, val vertical: Boolean, val horizontal: Boolean)
+
 data class PhotoTransform(val scale: Double = 1.0, val centerX: Double = 0.5, val centerY: Double = 0.5) {
 
     fun clamped(photoWidth: Int, photoHeight: Int, format: CanvasFormat): PhotoTransform {
@@ -82,6 +85,22 @@ data class PhotoTransform(val scale: Double = 1.0, val centerX: Double = 0.5, va
         val frame: Box = zoomed.frame(photoWidth, photoHeight, format)
         return zoomed.copy(centerX = zoomed.centerX - panX / frame.width, centerY = zoomed.centerY - panY / frame.height)
             .clamped(photoWidth, photoHeight, format)
+    }
+
+    /**
+     * The photo while it is moved: its middle catches the middle of the canvas within [reach] canvas pixels, and after
+     * a pinch ([pinched]) a zoom within 3 % of the start size goes back to it. Apply it to the unsnapped transform of
+     * the gesture, so that the photo can be pulled away again.
+     */
+    fun snapped(pinched: Boolean, reach: Double, photoWidth: Int, photoHeight: Int, format: CanvasFormat): SnappedPhoto {
+        val zoom: Double = if (pinched && abs(scale - 1) < 0.03) 1.0 else scale
+        val zoomed: PhotoTransform = copy(scale = zoom).clamped(photoWidth, photoHeight, format)
+        val frame: Box = zoomed.frame(photoWidth, photoHeight, format)
+        val vertical: Boolean   = abs((0.5 - zoomed.centerX) * frame.width) < reach
+        val horizontal: Boolean = abs((0.5 - zoomed.centerY) * frame.height) < reach
+        val result: PhotoTransform = zoomed.copy(centerX = if (vertical) 0.5 else zoomed.centerX,
+                                                 centerY = if (horizontal) 0.5 else zoomed.centerY)
+        return SnappedPhoto(result.clamped(photoWidth, photoHeight, format), vertical, horizontal)
     }
 
     /**

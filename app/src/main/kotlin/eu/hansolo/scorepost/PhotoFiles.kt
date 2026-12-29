@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
@@ -70,6 +71,16 @@ object PhotoFiles {
         val descriptor: ParcelFileDescriptor = checkNotNull(resolver.openFileDescriptor(uri, "r"))
         return descriptor.use { FileInputStream(it.fileDescriptor).use { stream -> work(ChannelSource(stream.channel)) } }
     }
+
+    /** The ISO of a photo, or null if the file does not say. */
+    fun iso(resolver: ContentResolver, uri: Uri): Int? =
+        runCatching { open(resolver, uri) { PhotoInfo.iso(it) } }.getOrNull()
+            // HEIC and others that are not read here
+            ?: runCatching {
+                checkNotNull(resolver.openInputStream(uri)).use {
+                    ExifInterface(it).getAttributeInt(ExifInterface.TAG_ISO_SPEED_RATINGS, 0).takeIf { value -> value > 0 }
+                }
+            }.getOrNull()
 
     /** Stars of a photo; a sidecar file (as written by Lightroom or Photo Mechanic) wins over the file itself. */
     fun rating(resolver: ContentResolver, entry: Entry): Int {

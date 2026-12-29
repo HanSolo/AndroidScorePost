@@ -428,7 +428,8 @@ internal object GameDayComposer {
         }
         return Post(format, items, slots, look.bool("photoMono") == true, look.string("photoTintHex"),
                     look.double("photoTintAmount") ?: 0.6, movables,
-                    look.double("photoBrightness") ?: 0.0, look.double("photoContrast") ?: 0.0, titleSizeUnit = titleUnit)
+                    look.double("photoBrightness") ?: 0.0, look.double("photoContrast") ?: 0.0, titleSizeUnit = titleUnit,
+                    denoise = look.double("photoDenoise") ?: 0.0)
     }
 
     private fun union(boxes: List<Box>): Box {

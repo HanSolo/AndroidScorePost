@@ -24,7 +24,9 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** A post together with everything needed to draw it. */
-class Scene(val post: Post, val images: Map<String, Bitmap>, val photo: Bitmap?, val backdrop: Bitmap?, val fonts: Fonts)
+class Scene(val post: Post, val images: Map<String, Bitmap>, val photo: Bitmap?, val backdrop: Bitmap?, val fonts: Fonts,
+            /** Set while [photo] still lacks its noise reduction: calculates the finished photo, for saving. */
+            val finished: (() -> Bitmap)? = null)
 
 private const val GLOW_RADIUS: Double = 1.7
 
