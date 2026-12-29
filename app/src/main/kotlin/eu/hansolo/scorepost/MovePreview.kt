@@ -1,5 +1,6 @@
 package eu.hansolo.scorepost
 
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -52,6 +53,9 @@ import androidx.compose.ui.geometry.Size as Extent
 /** A drag in progress: the item and where it is right now. */
 private data class Drag(val offsets: Map<String, Offset>, val snapped: Snapped, val scene: Scene, val down: Boolean)
 
+/** Taps this soon (ms) after a drag are ignored. */
+private const val TAP_PAUSE: Long = 400L
+
 private val FRAME: Color = Color(0xFFFF9500)
 
 /**
@@ -69,6 +73,8 @@ fun MovePreview(scene: Scene, inputs: Inputs, target: Target, model: LibraryView
     // Starts over as soon as the stored position has arrived in a new scene
     val drag: MutableState<Drag?> = remember(scene) { mutableStateOf<Drag?>(null) }
     val shown: Scene = drag.value?.scene ?: scene
+    // When a drag last moved; kept across new scenes. A tap right after it belongs to that drag (mouse up)
+    val dragMovedAt: LongArray = remember { longArrayOf(-TAP_PAUSE) }
     val names: List<String> = scene.post.movables.map { it.name }
     val chosen: Set<String> = editor.selection(league.id, target.kind, names)
 
@@ -76,7 +82,9 @@ fun MovePreview(scene: Scene, inputs: Inputs, target: Target, model: LibraryView
         Modifier.aspectRatio(format.width.toFloat() / format.height)
             .pointerInput(scene, target) {
                 detectTapGestures(
-                    onTap       = { position: Point ->
+                    onTap       = tap@{ position: Point ->
+                        // It must not take the dragged item out of the selection
+                        if (SystemClock.uptimeMillis() - dragMovedAt[0] < TAP_PAUSE) return@tap
                         val factor: Double = format.width.toDouble() / size.width
                         val x: Double = position.x * factor
                         val y: Double = position.y * factor
@@ -120,6 +128,7 @@ fun MovePreview(scene: Scene, inputs: Inputs, target: Target, model: LibraryView
                 var guides = 0
                 fun finish() {
                     val last: Drag = drag.value ?: return
+                    dragMovedAt[0] = SystemClock.uptimeMillis()
                     drag.value = last.copy(down = false)
                     model.edit { it.setOffsets(league.id, target.kind, format, last.offsets) }
                 }
@@ -133,6 +142,7 @@ fun MovePreview(scene: Scene, inputs: Inputs, target: Target, model: LibraryView
                     onDragCancel = { finish() },
                     onDrag       = { change, amount ->
                         change.consume()
+                        dragMovedAt[0] = SystemClock.uptimeMillis()
                         deltaX += amount.x / size.width
                         deltaY += amount.y / size.height
                         val result: Dragged = dragged(together, others, starts, moved, Offset(deltaX, deltaY), format,

@@ -11,6 +11,9 @@ Native Android version of ScorePost. Kotlin, Jetpack Compose, minSdk 29.
 2. Tests: `./gradlew :core:test`
 3. Run `app` on a device.
 
+## What's New (0.39)
+- A tap right after a drag is ignored, so ending a drag with a mouse cannot take the dragged item out of a multiple selection.
+
 ## What's New (0.38)
 - Noise reduction is gentler: 100 % now has the effect that 60 % had before, and **Apply** sets 30 %. Photos with a stored value look a little less smoothed.
 
