@@ -48,7 +48,7 @@ fun PhotoPanel(model: LibraryViewModel, league: LeagueEntry, target: Target, edi
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("⚠ ISO $iso: this photo may be noisy. Noise reduction can help.", Modifier.weight(1f),
                      style = MaterialTheme.typography.bodySmall)
-                OutlinedButton(onClick = { adjust("photoDenoise", 0.4) }) { Text("Apply") }
+                OutlinedButton(onClick = { adjust("photoDenoise", 0.3) }) { Text("Apply") }
             }
         }
         SizeSetting("Noise reduction", look.number("photoDenoise") ?: 0.0, 0.0f..1.0f, 0.0) { adjust("photoDenoise", it) }

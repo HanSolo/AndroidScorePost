@@ -14,10 +14,15 @@ import kotlin.math.sqrt
  */
 object PhotoDenoise {
     private const val WINDOW: Int = 2
+    /** Effect at slider 100 %, as on iOS: above this faces, hair and jersey print looked smoothed. */
+    private const val MAX_EFFECT: Double = 0.6
+
+    /** The strength the filters work with for a slider value of 0...1. */
+    private fun effect(slider: Double): Double = slider.coerceIn(0.0, 1.0) * MAX_EFFECT
 
     private fun boxRadius(longest: Int, strength: Double): Int {
         // Three box blurs come close to the Gaussian blur of iOS
-        val sigma: Double = longest * 0.0025 * strength.coerceIn(0.0, 1.0)
+        val sigma: Double = longest * 0.0025 * effect(strength)
         return ((sqrt(4 * sigma * sigma + 1) - 1) / 2).roundToInt()
     }
 
@@ -26,8 +31,8 @@ object PhotoDenoise {
 
     /** Changes the first [width] * [height] pixels in place; alpha stays. */
     fun apply(pixels: IntArray, width: Int, height: Int, longest: Int, strength: Double) {
-        val amount: Double = strength.coerceIn(0.0, 1.0)
-        if (amount <= 0.004 || width <= 0 || height <= 0) return
+        if (strength <= 0.004 || width <= 0 || height <= 0) return
+        val amount: Double = effect(strength)
         val count: Int = width * height
 
         // 1. Brightness, and the two color differences that are blurred
@@ -44,7 +49,7 @@ object PhotoDenoise {
             red[i]  = r - y
             blue[i] = b - y
         }
-        val radius: Int = boxRadius(longest, amount)
+        val radius: Int = boxRadius(longest, strength)
         if (radius > 0) {
             val spare = FloatArray(count)
             for (plane in listOf(red, blue)) {

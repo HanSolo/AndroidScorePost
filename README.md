@@ -11,6 +11,9 @@ Native Android version of ScorePost. Kotlin, Jetpack Compose, minSdk 29.
 2. Tests: `./gradlew :core:test`
 3. Run `app` on a device.
 
+## What's New (0.38)
+- Noise reduction is gentler: 100 % now has the effect that 60 % had before, and **Apply** sets 30 %. Photos with a stored value look a little less smoothed.
+
 ## What's New (0.37)
 - Moved texts and logos keep their relative place when you choose another overlay (not for Game Day).
 - Removing an overlay sets the format back to 4:5.
@@ -27,7 +30,7 @@ Native Android version of ScorePost. Kotlin, Jetpack Compose, minSdk 29.
 - **Outlined** text uses the same line as the border, in the text color.
 
 ## What's New (0.34)
-- When you pick a photo taken at ISO 6400 or higher, the Photo tab says so and offers **Apply**, which sets noise reduction to 40 %.
+- When you pick a photo taken at ISO 6400 or higher, the Photo tab says so and offers **Apply**, which sets noise reduction to 30 %.
 
 ## What's New (0.33)
 - The photo snaps to the middle of the canvas while you move it (cyan lines), and back to its start size when you pinch close to 100 %.
