@@ -29,6 +29,8 @@ class Scene(val post: Post, val images: Map<String, Bitmap>, val photo: Bitmap?,
             val finished: (() -> Bitmap)? = null)
 
 private const val GLOW_RADIUS: Double = 1.7
+/** Line width of a border in multiples of its setting; only half of the line lies outside the letters. */
+private const val CENTERED: Double = 1.5
 
 /** The only drawing code: the preview and the exported image both use it, in canvas pixels. */
 object PostRenderer {
@@ -187,42 +189,61 @@ object PostRenderer {
                 paint.clearShadowLayer()
             }
         }
+        var outline: Double = item.outline
+        if (item.fitHeight) {
+            val line: Float = paint.fontMetrics.run { descent - ascent }
+            if (line > item.box.height && line > 0) {
+                val scale: Float = max(0.2f, item.box.height.toFloat() / line)
+                paint.textSize *= scale
+                outline *= scale
+            }
+        }
         val x: Float = item.box.midX.toFloat()
         val metrics: Paint.FontMetrics = paint.fontMetrics
         val baseline: Float = item.box.midY.toFloat() - (metrics.ascent + metrics.descent) / 2
+        // Borders and outlined letters are a line centered on the contour of the letters, half inside and half outside.
+        // Overlapping contours are merged, or the line would show inside the letters.
+        val outlined: Boolean = item.hollow || item.outlineColor != null
+        val line: Float = if (item.hollow) max(1.5, outline * CENTERED).toFloat() else (outline * CENTERED).toFloat()
+        val contour: Path? = if (!outlined) null else {
+            val letters = Path()
+            paint.getTextPath(item.text, 0, item.text.length, x, baseline, letters)
+            val merged = Path()
+            if (merged.op(letters, Path(), Path.Op.UNION)) merged else letters
+        }
+        fun stroke(color: Int) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeJoin = Paint.Join.ROUND
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.strokeWidth = line
+            paint.color = color
+        }
         // The glow lies behind everything of the text; its shape is covered by the text drawn afterwards
         item.glow?.let { glow: DrawItem.Glow ->
+            stroke(parse(glow.color))
             paint.style = if (item.hollow) Paint.Style.STROKE else Paint.Style.FILL_AND_STROKE
-            paint.strokeJoin = Paint.Join.ROUND
-            paint.strokeWidth = if (item.hollow) max(1.5, item.size * 0.045).toFloat()
-                                else if (item.outlineColor != null) (2 * item.outline).toFloat() else 0f
-            paint.color = parse(glow.color)
+            if (!outlined) paint.strokeWidth = 0f
             glow.layers.asReversed().forEach { (radius: Double, opacity: Double) ->
                 // Android takes a blur radius, about 1.7 times the value iOS uses for the same softness
                 paint.setShadowLayer(max(0.5, radius * GLOW_RADIUS).toFloat(), 0f, 0f, parse(glow.color, opacity))
-                canvas.drawText(item.text, x, baseline, paint)
+                if (contour != null) canvas.drawPath(contour, paint) else canvas.drawText(item.text, x, baseline, paint)
             }
             paint.clearShadowLayer()
         }
-        if (item.hollow) {
-            paint.style = Paint.Style.STROKE
-            paint.strokeJoin = Paint.Join.ROUND
-            paint.strokeWidth = max(1.5, item.size * 0.045).toFloat()
-            paint.color = parse(item.color, item.alpha)
+        if (item.hollow && contour != null) {
+            stroke(parse(item.color, item.alpha))
             shadow(true)
-            canvas.drawText(item.text, x, baseline, paint)
+            canvas.drawPath(contour, paint)
             return
         }
-        item.outlineColor?.let { hex: String ->
-            paint.style = Paint.Style.STROKE
-            paint.strokeJoin = Paint.Join.ROUND
-            paint.strokeWidth = (2 * item.outline).toFloat()
-            paint.color = parse(hex)
+        // The outer half of the border casts the shadow too
+        if (item.shadow && contour != null && line > 0.5f) {
+            stroke(parse(item.outlineColor ?: item.color))
             shadow(true)
-            canvas.drawText(item.text, x, baseline, paint)
+            canvas.drawPath(contour, paint)
         }
         paint.style = Paint.Style.FILL
-        shadow(item.outlineColor == null)
+        shadow(true)
         paint.color = parse(item.color, item.alpha)
         item.shade?.let { shade: DrawItem.Shade ->
             // From the top of the digits to the baseline, not over the whole line box
@@ -237,6 +258,12 @@ object PostRenderer {
         }
         canvas.drawText(item.text, x, baseline, paint)
         paint.shader = null
+        paint.clearShadowLayer()
+        val edge: String = item.outlineColor ?: return
+        if (contour != null && line > 0.5f) {
+            stroke(parse(edge))
+            canvas.drawPath(contour, paint)
+        }
     }
 
     private fun imagePaint(mono: Boolean = false): Paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {

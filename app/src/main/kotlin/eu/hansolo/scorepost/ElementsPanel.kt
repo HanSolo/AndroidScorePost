@@ -18,6 +18,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import eu.hansolo.scorepost.core.setBorderWidth
 import eu.hansolo.scorepost.core.GameDaySettings
 import eu.hansolo.scorepost.core.ungrouped
 import eu.hansolo.scorepost.core.setOffsets
@@ -55,6 +56,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 
 private const val FIRST_NAME_RATIO: Double = 0.20 / 0.38
+private val BORDER_WIDTHS: ClosedFloatingPointRange<Float> = 0.2f..2.0f
 private const val DEFAULT: String = "default"
 private const val SYSTEM: String = "system"
 private const val IMPORT_FONT: String = "import"
@@ -63,7 +65,7 @@ private const val DEFAULT_GLOW: String = "#FF3B1F"
 
 /** The own settings of one text; null = the shared setting. */
 private class PartLook(val fontName: String?, val scale: Double?, val outlined: Boolean?, val fillHex: String?,
-                       val border: Boolean?, val strokeHex: String?, val turns: Int?)
+                       val border: Boolean?, val strokeHex: String?, val borderWidth: Double?, val turns: Int?)
 
 /** Where the size slider of a text stores its value: in the text setting [store], or with the text itself. */
 private class PartSize(val store: String? = null, val value: Double? = null, val fallback: Double = 1.0,
@@ -81,17 +83,20 @@ private class Inspector(val model: LibraryViewModel, val library: Library, val l
     fun textString(key: String, value: String?) = model.edit { it.setTextString(league.id, kind, key, value) }
     fun textFlag(key: String, value: Boolean) = model.edit { it.setTextFlag(league.id, kind, key, value) }
     fun textNumber(key: String, value: Double) = model.edit { it.setTextNumber(league.id, kind, key, value) }
+    val sharedBorder: Double = text.number("borderWidth") ?: 1.0
+    fun borderWidth(value: Double) = model.edit { it.setBorderWidth(league.id, kind, value) }
     fun shared(key: String): PartSize = PartSize(store = key, value = text.number(key) ?: 1.0)
 
     fun partLook(part: String): PartLook {
         if (kind == PostKind.GAME_DAY) {
             val item: ItemStyle = gameDaySettings(league).style(part)
             return PartLook(item.fontName, item.scale.takeIf { abs(it - 1.0) > 0.001 }, item.outlined, item.fillHex,
-                            item.border, item.strokeHex, item.turns)
+                            item.border, item.strokeHex, item.borderWidth, item.turns)
         }
         val own: LookValues = text.part(part)
         return PartLook(own.string("fontName"), own.number("scale"), own.flag("outlined"), own.string("fillHex"),
-                        own.flag("border"), own.string("strokeHex"), own.number("turns")?.toInt())
+                        own.flag("border"), own.string("strokeHex"), own.number("borderWidth"),
+                        own.number("turns")?.toInt())
     }
 }
 
@@ -204,13 +209,19 @@ private fun SelectionTools(model: LibraryViewModel, league: LeagueEntry, target:
 }
 
 @Composable
+private fun SharedBorderWidth(on: Inspector) {
+    SizeSetting("Border and line width", on.sharedBorder, BORDER_WIDTHS, 1.0) { on.borderWidth((it * 100).roundToInt() / 100.0) }
+}
+
+@Composable
 private fun AllTexts(on: Inspector) {
     InfoNote("Tap an element in the preview, or choose it in the bar above the panel, to change it on its own. " +
              "What you set here is used by every text that has no settings of its own.")
     ColorSetting("Color", on.text.string("fillHex"), "White") { on.textString("fillHex", it) }
     FilledOrOutlined(on.allHollow) { on.textFlag("textOutlined", it) }
     Toggle("Border", on.outline) { on.textFlag("outline", it) }
-    if (on.outline) ColorSetting("Border color", on.text.string("strokeHex"), "Black") { on.textString("strokeHex", it) }
+    if (on.outline && !on.allHollow) ColorSetting("Border color", on.text.string("strokeHex"), "Black") { on.textString("strokeHex", it) }
+    if (on.outline || on.allHollow) SharedBorderWidth(on)
     val font: String = on.text.string("fontName").orEmpty()
     Setting("Font") {
         Choice(font.ifEmpty { "System" }, listOf(SYSTEM to "System") + on.names.map { it to it } + (IMPORT_FONT to "Import font…")) { id: String ->
@@ -267,6 +278,12 @@ private fun PartControls(on: Inspector, part: String, size: PartSize, rotatable:
             set("border", if (value == on.outline) null else JsonPrimitive(value))
         }
         if (own.border ?: on.outline) ColorSetting("Border color", own.strokeHex, "Shared color") { string("strokeHex", it) }
+    }
+    if (hollow || (own.border ?: on.outline)) {
+        SizeSetting(if (hollow) "Line width" else "Border width", own.borderWidth ?: on.sharedBorder, BORDER_WIDTHS,
+                    on.sharedBorder, changed = own.borderWidth != null, onReset = { set("borderWidth", null) }) { value: Double ->
+            set("borderWidth", if (abs(value - on.sharedBorder) < 0.005) null else JsonPrimitive(rounded(value)))
+        }
     }
     val font: String? = own.fontName
     Setting("Font") {
@@ -407,6 +424,9 @@ private fun Score(on: Inspector, home: Boolean) {
     } else {
         Toggle("Border", on.outline) { on.textFlag("outline", it) }
         if (on.outline) ColorSetting("Border color", on.text.string("strokeHex"), "Black") { on.textString("strokeHex", it) }
+    }
+    if (!boxed && (on.outline || on.text.flag("homeScoreOutlined") == true || on.text.flag("awayScoreOutlined") == true)) {
+        SharedBorderWidth(on)
     }
     InfoNote("Both scores always have the same size: the size at which the longer score fits. Size, font, box, " +
              "border, gradient strength and glow settings are shared; color, filled or outlined, gradient and " +

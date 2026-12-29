@@ -188,6 +188,10 @@ fun Library.setTextFlag(leagueId: String, kind: PostKind, key: String, value: Bo
 fun Library.setTextNumber(leagueId: String, kind: PostKind, key: String, value: Double): Library =
     editText(leagueId, kind, key, JsonPrimitive(value))
 
+/** Width of all borders as a multiple of the standard width; 1 is not stored. */
+fun Library.setBorderWidth(leagueId: String, kind: PostKind, value: Double): Library =
+    editText(leagueId, kind, "borderWidth", if (abs(value - 1.0) < 0.005) null else JsonPrimitive(value))
+
 /** Adds a font; one with the same file name is replaced. [storedName] is the name of the newly stored file. */
 fun Library.addFont(fileName: String, storedName: String): Library {
     val entry = FontEntry(fileName, files.size)
@@ -196,7 +200,8 @@ fun Library.addFont(fileName: String, storedName: String): Library {
 }
 
 /**
- * One setting ("fontName", "scale", "outlined", "fillHex", "border", "strokeHex") of one text of a post;
+ * One setting ("fontName", "scale", "outlined", "fillHex", "border", "strokeHex",
+ * "borderWidth") of one text of a post;
  * null = the shared setting. Game Day keeps it with the home team, the other posts in the text settings.
  */
 fun Library.setPartLook(leagueId: String, kind: PostKind, part: String, field: String, value: JsonPrimitive?): Library {

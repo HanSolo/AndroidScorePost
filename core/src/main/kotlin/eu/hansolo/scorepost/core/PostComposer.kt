@@ -25,7 +25,9 @@ sealed interface DrawItem {
                      val tracking: Double = 0.0, val shadow: Boolean = false, val alpha: Double = 1.0,
                      val glow: Glow? = null,
                      /** Vertical gradient in the fill from the top of the digits to the baseline. null = plain. */
-                     val shade: Shade? = null) : DrawItem
+                     val shade: Shade? = null,
+                     /** The text also shrinks until its line fits the height of the box (as on iOS, not for scores). */
+                     val fitHeight: Boolean = false) : DrawItem
     /** Light at the top, [Label.color] in the middle, dark at the bottom; [light] and [dark] are "#RRGGBB". */
     data class Shade(val light: String, val dark: String) {
         companion object {
@@ -284,10 +286,15 @@ object PostComposer {
         // Both scores share one size: the one at which the wider score fits
         val scoreSlots: List<Slot> = slots.filter { it.kind == SlotKind.HOME_SCORE || it.kind == SlotKind.AWAY_SCORE }
         val scores: List<String> = listOf(request.homeScore.toString(), request.awayScore.toString())
+        // Width of borders and of outlined letters: an own multiple of a part, else the shared one
+        val sharedBorder: Double = text.double("borderWidth") ?: 1.0
         var scoreSize: Double = Double.MAX_VALUE
         for (slot in scoreSlots) {
+            val homeSide: Boolean = slot.kind == SlotKind.HOME_SCORE
+            val drawn: Boolean = !hasScoreBox && (text.bool("outline") != false ||
+                text.bool(if (homeSide) "homeScoreOutlined" else "awayScoreOutlined") == true)
             for (score in scores) {
-                val perPoint: Double = measurer.width(score, scoreFont, 100.0) / 100 + 2 * OUTLINE
+                val perPoint: Double = measurer.width(score, scoreFont, 100.0) / 100 + 2 * OUTLINE * if (drawn) sharedBorder else 1.0
                 val width: Double = slot.box.width * if (hasScoreBox) BOX_WIDTH else 1.0
                 val wanted: Double = slot.box.height * slot.fontScale
                 scoreSize = min(scoreSize, min(wanted, width / perPoint * 0.97))
@@ -320,10 +327,13 @@ object PostComposer {
         fun edge(slot: Slot): String? = borderColor(if (slot.outlined) stroke else null, own(slot.kind).bool("border"),
                                                     own(slot.kind).string("strokeHex"), sharedStroke)
 
+        fun borderFactor(slot: Slot): Double =
+            if (edge(slot) == null && !isHollow(slot.kind)) 1.0 else own(slot.kind).double("borderWidth") ?: sharedBorder
+
         // All values share one size, and so do all labels
         fun sharedSize(group: List<SlotKind>): Double = slots.filter { it.kind in group && string(it.kind).isNotEmpty() }
             .minOfOrNull { slot ->
-                val perPoint: Double = measurer.width(string(slot.kind), fontOf(slot.kind), 100.0) / 100 + 2 * OUTLINE
+                val perPoint: Double = measurer.width(string(slot.kind), fontOf(slot.kind), 100.0) / 100 + 2 * OUTLINE * borderFactor(slot)
                 min(slot.box.height * slot.fontScale, slot.box.width / perPoint * 0.97)
             } ?: 0.0
         val valueSize: Double = sharedSize(PlayerLayout.values)
@@ -347,7 +357,7 @@ object PostComposer {
             names[slot.kind]?.let { name: FittedName ->
                 name.rows.forEachIndexed { index: Int, row: String ->
                     items.add(DrawItem.Label(name.boxes[index], row, textFont, name.size, fill, stroke,
-                                             name.size * TeamName.STROKE / 2, false))
+                                             name.size * TeamName.STROKE, false))
                 }
             }
         }
@@ -395,7 +405,9 @@ object PostComposer {
                     val shade: DrawItem.Shade? =
                         if (graded && !hollow) DrawItem.Shade.of(color, text.double("scoreGradientAmount") ?: 0.4) else null
                     items.add(DrawItem.Label(slot.box, scores[if (home) 0 else 1], scoreFont, scoreSize, color,
-                                             outlineColor, scoreSize * OUTLINE, hollow, glow = glow, shade = shade))
+                                             outlineColor,
+                                             scoreSize * OUTLINE * if (outlineColor != null || hollow) sharedBorder else 1.0,
+                                             hollow, glow = glow, shade = shade))
                 }
                 SlotKind.TITLE, SlotKind.VERSUS -> {
                     val value: String = if (slot.kind == SlotKind.VERSUS) "vs" else title
@@ -407,13 +419,15 @@ object PostComposer {
                         if (player != null && slot.kind == SlotKind.TITLE && titleItem.needsStyledDrawing) {
                             val shown: String = if (titleItem.uppercase) value.uppercase() else value
                             GameDayComposer.styled(library, shown, box, box.height * slot.fontScale,
-                                GameDayComposer.TextLook(font, color, outlineColor, isHollow(slot.kind), titleItem), measurer)
+                                GameDayComposer.TextLook(font, color, outlineColor, isHollow(slot.kind), titleItem,
+                                    borderFactor(slot)), measurer)
                         } else {
                             val size: Double = shrunk(value, font, box.height * slot.fontScale, box.width)
                             val shown: String = if (player != null && titleItem.uppercase && slot.kind == SlotKind.TITLE)
                                 value.uppercase() else value
                             listOf(DrawItem.Label(box, shown, font, size, color, outlineColor,
-                                                  size * OUTLINE, isHollow(slot.kind)))
+                                                  size * OUTLINE * borderFactor(slot), isHollow(slot.kind),
+                                                  fitHeight = true))
                         }
                     })
                 }
@@ -428,9 +442,10 @@ object PostComposer {
                     }
                     val size: Double = shrunk(value, font, wanted, slot.box.width)
                     items.add(DrawItem.Label(
-                        slot.box, value, font, size, ink(slot.kind), edge(slot), size * OUTLINE,
+                        slot.box, value, font, size, ink(slot.kind), edge(slot), size * OUTLINE * borderFactor(slot),
                         isHollow(slot.kind),
-                        alpha = if (slot.kind == SlotKind.NUMBER) text.double("numberOpacity") ?: 0.3 else 1.0
+                        alpha = if (slot.kind == SlotKind.NUMBER) text.double("numberOpacity") ?: 0.3 else 1.0,
+                        fitHeight = true
                     ))
                 }
                 else -> Unit

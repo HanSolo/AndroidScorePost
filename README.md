@@ -11,6 +11,12 @@ Native Android version of ScorePost. Kotlin, Jetpack Compose, minSdk 29.
 2. Tests: `./gradlew :core:test`
 3. Run `app` on a device.
 
+## What's New (0.35)
+- Text borders now sit on the edge of the letters (half inside, half outside), so gaps and holes in digits stay open. Existing posts look a little different.
+- New **Border width** / **Line width** slider (20 to 200 %), for all texts together or for one text.
+- Very large texts now also shrink to the height of their frame, as on iOS (not the scores).
+- **Outlined** text uses the same line as the border, in the text color.
+
 ## What's New (0.34)
 - When you pick a photo taken at ISO 6400 or higher, the Photo tab says so and offers **Apply**, which sets noise reduction to 40 %.
 

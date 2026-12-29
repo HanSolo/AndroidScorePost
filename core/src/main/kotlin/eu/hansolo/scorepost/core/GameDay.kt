@@ -34,6 +34,8 @@ data class ItemStyle(
     val outlined       : Boolean? = null,
     val border         : Boolean? = null,
     val strokeHex      : String? = null,
+    /** Own width of the border (or of the line of outlined text) as a multiple; null = the shared setting. */
+    val borderWidth    : Double? = null,
     /** Quarter turns clockwise; title and subtitle only. */
     val turns          : Int     = 0
 ) {
@@ -50,7 +52,7 @@ data class ItemStyle(
                 n.bool("plateWide") == true, n.double("tracking") ?: 0.0, n.bool("uppercase") == true,
                 n.bool("shadow") == true, n.string("icon").orEmpty(), n.bool("iconOriginal") == true,
                 n.bool("iconAfter") == true, n.bool("rules") == true, n.double("scale") ?: 1.0,
-                n.string("fontName"), n.bool("outlined"), n.bool("border"), n.string("strokeHex"),
+                n.string("fontName"), n.bool("outlined"), n.bool("border"), n.string("strokeHex"), n.double("borderWidth"),
                 n.double("turns")?.toInt() ?: 0
             )
         }
@@ -359,7 +361,10 @@ internal object GameDayComposer {
         for (slot in slots.filter { it.kind == SlotKind.HOME_NAME || it.kind == SlotKind.AWAY_NAME }) {
             val string: String = shown(slot.kind, names2)
             if (string.isEmpty()) continue
-            var wide: Double = measurer.width(string, fontOf(slot.kind), 100.0) + names2.tracking * 100 * string.length + 100 * OUTLINE * 2
+            var wide: Double = measurer.width(string, fontOf(slot.kind), 100.0) + names2.tracking * 100 * string.length +
+                100 * OUTLINE * 2 * if (text.bool("outline") != false || names2.border == true ||
+                    (names2.outlined ?: (text.bool("textOutlined") == true)))
+                    names2.borderWidth ?: text.double("borderWidth") ?: 1.0 else 1.0
             if (names2.plateHex != null) wide += 100.0
             if (names2.icon.isNotEmpty()) wide += 125.0
             val room: Double = if (names2.rules) slot.box.width * 0.7 else slot.box.width
@@ -385,7 +390,7 @@ internal object GameDayComposer {
             standIns[slot.kind]?.let { name: FittedName ->
                 name.rows.forEachIndexed { index: Int, row: String ->
                     items.add(DrawItem.Label(name.boxes[index], row, font, name.size, fill, stroke,
-                                             name.size * TeamName.STROKE / 2, false))
+                                             name.size * TeamName.STROKE, false))
                 }
             }
         }
@@ -403,8 +408,10 @@ internal object GameDayComposer {
                     val size: Double = if (isName && nameSize < Double.MAX_VALUE) nameSize else slot.box.height * slot.fontScale
                     val own: String = fontOf(slot.kind)
                     val edge: String? = borderColor(if (slot.outlined) stroke else null, style.border, style.strokeHex, sharedStroke)
-                    val look2 = TextLook(own, style.fillHex ?: fill, edge,
-                                         style.outlined ?: (text.bool("textOutlined") == true), style)
+                    val hollow: Boolean = style.outlined ?: (text.bool("textOutlined") == true)
+                    val border: Double = if (edge == null && !hollow) 1.0
+                                         else style.borderWidth ?: text.double("borderWidth") ?: 1.0
+                    val look2 = TextLook(own, style.fillHex ?: fill, edge, hollow, style, border)
                     val rows: Pair<String, String>? = if (slot.kind != SlotKind.ADDRESS) null else {
                         val natural: Double = measurer.width(string, own, size)
                         if (natural > 0 && slot.box.width / natural < 0.7) splitAddress(string) else null
@@ -438,7 +445,8 @@ internal object GameDayComposer {
         return Box(x, y, boxes.maxOf { it.right } - x, boxes.maxOf { it.bottom } - y)
     }
 
-    internal class TextLook(val font: String, val fill: String, val stroke: String?, val hollow: Boolean, val item: ItemStyle)
+    internal class TextLook(val font: String, val fill: String, val stroke: String?, val hollow: Boolean, val item: ItemStyle,
+                            val border: Double = 1.0)
 
     /** One line with its plate, icon, side lines and two-colored last word, shrunk to fit [box]. */
     internal fun styled(library: Library, string: String, box: Box, wanted: Double, look: TextLook,
@@ -448,7 +456,7 @@ internal object GameDayComposer {
         val twoColors: Boolean = (item.fill2Hex != null || item.outline2) && words.size >= 2
         val pieces: List<String> = if (twoColors) listOf(words.dropLast(1).joinToString(" "), words.last()) else listOf(string)
         val widths: List<Double> = pieces.map {
-            measurer.width(it, look.font, wanted) + item.tracking * wanted * it.length + wanted * OUTLINE * 2
+            measurer.width(it, look.font, wanted) + item.tracking * wanted * it.length + wanted * OUTLINE * look.border * 2
         }
         val space: Double = wanted * 0.28
         val natural: Double = widths.sum() + space * (pieces.size - 1)
@@ -499,7 +507,8 @@ internal object GameDayComposer {
             val second: Boolean = twoColors && index == 1
             result.add(DrawItem.Label(
                 Box(x, top, width, plateH), piece, look.font, size, if (second) item.fill2Hex ?: look.fill else look.fill,
-                look.stroke, size * OUTLINE, look.hollow || (second && item.outline2), item.tracking * size, item.shadow
+                look.stroke, size * OUTLINE * look.border, look.hollow || (second && item.outline2), item.tracking * size, item.shadow,
+                fitHeight = !item.needsStyledDrawing
             ))
             x += width + if (index < pieces.lastIndex) space * factor else 0.0
         }
