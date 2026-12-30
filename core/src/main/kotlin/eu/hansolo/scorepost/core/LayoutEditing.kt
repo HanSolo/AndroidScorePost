@@ -158,8 +158,19 @@ fun lookValues(league: LeagueEntry, kind: PostKind): LookValues =
     LookValues(Node.ofSetting(league.settings[SettingsRepair.LOOKS]).child(kind.key))
 
 /** Fields of the look itself (logos, separator, sponsors). A null value restores the default. */
-fun Library.setLookString(leagueId: String, kind: PostKind, key: String, value: String?): Library =
-    editLook(leagueId, kind, mapOf(key to value?.let { JsonPrimitive(it) }))
+fun Library.setLookString(leagueId: String, kind: PostKind, key: String, value: String?): Library {
+    val changes: MutableMap<String, JsonElement?> = mutableMapOf(key to value?.let { JsonPrimitive(it) })
+    // The last chosen color stays while the switch is off, so it comes back when it is switched on
+    REMEMBERED_COLORS[key]?.let { memory: String ->
+        val league: LeagueEntry? = manifest.leagues.find { it.id == leagueId }
+        val before: JsonElement? = league?.let { (decodeLooks(it)[kind.key] as? JsonObject)?.get(key) }
+        (changes[key] ?: before)?.let { changes[memory] = it }
+    }
+    return editLook(leagueId, kind, changes)
+}
+
+private val REMEMBERED_COLORS: Map<String, String> =
+    mapOf("photoTintHex" to "photoTintLastHex", "overlayHex" to "overlayLastHex")
 
 fun Library.setLookFlag(leagueId: String, kind: PostKind, key: String, value: Boolean): Library =
     editLook(leagueId, kind, mapOf(key to JsonPrimitive(value)))

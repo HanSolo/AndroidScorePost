@@ -27,7 +27,8 @@ private val OWN_FIELDS: List<String> = listOf("title", "sponsorID", "sponsor2ID"
 private val SETUP_FIELDS: List<String> =
     listOf("logosVertical", "logosFree", "freeVersus", "styles", "namesMode", "versusMode", "versusCustom", "offsets")
 
-private val COPIED_FIELDS: List<String> = listOf("text", "dim", "overlayHex", "photoMono", "photoTintHex", "photoTintAmount")
+private val COPIED_FIELDS: List<String> = listOf("text", "dim", "overlayHex", "photoMono", "photoTintHex", "photoTintAmount",
+                                                "photoTintLastHex", "overlayLastHex")
 
 fun Library.captureLook(leagueId: String, kind: PostKind, name: String, id: String): SavedLook? {
     val league: LeagueEntry = manifest.leagues.find { it.id == leagueId } ?: return null

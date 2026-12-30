@@ -341,9 +341,17 @@ object PostComposer {
 
         val items: MutableList<DrawItem> = mutableListOf()
         if (custom != null) {
+            // With an own overlay the colored gradient is a layer of its own, under the overlay
+            look.string("overlayHex")?.let { hex: String ->
+                items.add(gradient(format, orientation, hex, look.double("dim") ?: 1.0, emptyList(), hasScoreBox))
+            }
             library.fileName(custom.file)?.let { items.add(DrawItem.Overlay(it)) }
         } else if (look.child("mask").has("builtIn") || !look.child("mask").has("noOverlay")) {
             items.add(gradient(format, orientation, look.string("overlayHex") ?: "#000000", look.double("dim") ?: 1.0, slots, hasScoreBox))
+        } else {
+            look.string("overlayHex")?.let { hex: String ->
+                items.add(gradient(format, orientation, hex, look.double("dim") ?: 1.0, emptyList(), hasScoreBox))
+            }
         }
 
         fun teamLogo(id: String?): String? = league.teams.find { it.id == id }?.let { library.fileName(it.logo) }

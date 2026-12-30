@@ -375,13 +375,15 @@ internal object GameDayComposer {
         val sharedStroke: String = text.string("strokeHex") ?: "#000000"
         val stroke: String? = if (text.bool("outline") == false) null else sharedStroke
         val items: MutableList<DrawItem> = mutableListOf()
-        if (custom != null) {
-            library.fileName(custom.file)?.let { items.add(DrawItem.Overlay(it)) }
-        } else if (look.child("mask").has("builtIn") || !look.child("mask").has("noOverlay")) {
+        val builtIn: Boolean = custom == null &&
+            (look.child("mask").has("builtIn") || !look.child("mask").has("noOverlay"))
+        // The colored gradient is part of the built-in overlay; otherwise it lies under the own one, or stands alone
+        val scrim: String? = look.string("overlayHex") ?: if (builtIn) "#000000" else null
+        if (scrim != null) {
             val dim: Double = look.double("dim") ?: 0.4
-            items.add(DrawItem.Gradient(look.string("overlayHex") ?: "#000000", 0.80 * dim, 0.0, h, 0.0, 0.0,
-                                        emptyList(), 0.0, endAlpha = 0.40 * dim))
+            items.add(DrawItem.Gradient(scrim, 0.80 * dim, 0.0, h, 0.0, 0.0, emptyList(), 0.0, endAlpha = 0.40 * dim))
         }
+        if (custom != null) library.fileName(custom.file)?.let { items.add(DrawItem.Overlay(it)) }
 
         val standIns: Map<SlotKind, FittedName> = TeamName.standIns(slots, home, away, library, font, measurer)
 

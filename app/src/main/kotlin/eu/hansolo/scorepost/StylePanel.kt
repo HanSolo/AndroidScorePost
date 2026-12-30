@@ -202,7 +202,8 @@ private fun OverlayControls(model: LibraryViewModel, library: Library, league: L
             CanvasFormat.of(key)?.let { editor.setFormat(target, it) }
         }
     }
-    if (settings.overlay == null && !settings.noOverlay) {
+    val colored: Boolean = lookValues(league, kind).string("overlayHex") != null
+    if (settings.overlay == null && !settings.noOverlay || colored) {
         key(league.id, kind) {
             SizeSetting("Darkness", settings.dim, 0f..1f, if (kind == PostKind.GAME_DAY) 0.4 else 1.0) { value: Double ->
                 model.edit { it.setDim(league.id, kind, value) }
@@ -315,7 +316,7 @@ private fun PhotoLook(model: LibraryViewModel, library: Library, league: LeagueE
         model.edit { it.setLookFlag(league.id, kind, "photoMono", value) }
     }
     val tint: String? = look.string("photoTintHex")
-    Toggle("Color tint", tint != null) { on: Boolean -> string("photoTintHex", if (on) logoColor ?: "#1E6BFF" else null) }
+    Toggle("Color tint", tint != null) { on: Boolean -> string("photoTintHex", if (on) look.string("photoTintLastHex") ?: logoColor ?: "#1E6BFF" else null) }
     if (tint != null) {
         ColorSetting("Tint color", tint, "No tint") { string("photoTintHex", it) }
         if (logoColor != null) TextButton(onClick = { string("photoTintHex", logoColor) }) { Text("From logo") }
@@ -325,12 +326,13 @@ private fun PhotoLook(model: LibraryViewModel, library: Library, league: LeagueE
             }
         }
     }
-    // An imported overlay has its own colors
-    if (settings.overlay == null && !settings.noOverlay) {
-        val overlay: String? = look.string("overlayHex")
-        Toggle("Colored overlay gradient", overlay != null) { on: Boolean ->
-            string("overlayHex", if (on) "#0A1E50" else null)
-        }
-        if (overlay != null) ColorSetting("Overlay color", overlay, "Black") { string("overlayHex", it) }
+    val overlay: String? = look.string("overlayHex")
+    Toggle("Colored overlay gradient", overlay != null) { on: Boolean ->
+        string("overlayHex", if (on) look.string("overlayLastHex") ?: "#0A1E50" else null)
+    }
+    if (overlay != null) ColorSetting("Overlay color", overlay, "Black") { string("overlayHex", it) }
+    if (settings.overlay != null || settings.noOverlay) {
+        InfoNote("With your own overlay or without one, the gradient lies between the photo and the overlay. " +
+                 "Its strength is the Darkness slider under Overlay.")
     }
 }

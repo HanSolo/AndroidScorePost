@@ -11,6 +11,10 @@ Native Android version of ScorePost. Kotlin, Jetpack Compose, minSdk 29.
 2. Tests: `./gradlew :core:test`
 3. Run `app` on a device.
 
+## What's New (0.40)
+- **Color tint** and **Colored overlay gradient** remember the last color and bring it back when switched on again.
+- The colored gradient now also works with your own overlay or without one, between the photo and the overlay. **Darkness** sets its strength.
+
 ## What's New (0.39)
 - A tap right after a drag is ignored, so ending a drag with a mouse cannot take the dragged item out of a multiple selection.
 

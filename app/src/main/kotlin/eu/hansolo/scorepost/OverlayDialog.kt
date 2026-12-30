@@ -1,6 +1,5 @@
 package eu.hansolo.scorepost
 
-import androidx.compose.runtime.key
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
